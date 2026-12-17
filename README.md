@@ -14,6 +14,16 @@ A voice-first AI assistant for persistent memory, goals and human-approved sched
 
 Storage, audio, transcription and vector retrieval stay local. The default reasoning path uses the OpenAI API with pseudonymization; Ollama is an optional alternative. Local-first does not mean fully offline.
 
+## Check your local setup
+
+After following the [startup instructions](ENVIRONMENT.md#how-to-run-typical-dev), check that the API is reachable from a separate terminal.
+
+```sh
+curl -fsS http://127.0.0.1:8002/api/health
+```
+
+Expect `{"status":"ok","service":"nash"}`. Then open [the local UI](http://localhost:5173).
+
 ## Explore the code
 
 - [API and application lifecycle](backend/main.py)
