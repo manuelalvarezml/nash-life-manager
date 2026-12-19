@@ -1,0 +1,36 @@
+name: Nash check notifications
+on:
+  workflow_run:
+    workflows: [Nash checks]
+    types: [completed]
+permissions:
+  actions: read
+jobs:
+  report:
+    if: github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      # Never checkout, run code or download artifacts from the triggering PR.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SLACK: ${{ secrets.NASH_SLACK }}
+        run: |
+          set -euo pipefail
+          run=$(jq '.workflow_run' "$GITHUB_EVENT_PATH")
+          previous=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/checks.yml/runs" \
+            -f branch="$(jq -r .head_branch <<<"$run")" -f event="$(jq -r .event <<<"$run")" -f per_page=100 |
+            jq -r --argjson r "$run" '[.workflow_runs[] | select(.head_repository.id==$r.head_repository.id and .run_number<$r.run_number and (.conclusion=="success" or .conclusion=="failure" or .conclusion=="timed_out"))][0].conclusion')
+          if [[ $(jq -r .run_attempt <<<"$run") -gt 1 ]]; then
+            previous=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$(jq -r .id <<<"$run")/attempts/$(jq '.run_attempt-1' <<<"$run")" --jq .conclusion)
+          fi
+          case "$(jq -r .conclusion <<<"$run"):$previous" in
+            success:failure|success:timed_out) state=recovered ;;
+            failure:success|failure:null|timed_out:success|timed_out:null) state=failed ;;
+            *) exit 0 ;;
+          esac
+          label=Tests
+          if [[ $(jq -r .event <<<"$run") == workflow_dispatch ]]; then label="TEST drill"; fi
+          [[ "$SLACK" =~ ^https://hooks.slack.com/services/[A-Za-z0-9_/-]+$ ]]
+          body=$(jq -n --arg text "Nash · $label $state · run $(jq -r .id <<<"$run")" '{text:$text}')
+          test "$(curl -fs --max-time 10 -H 'Content-Type: application/json' -d "$body" "$SLACK")" = ok

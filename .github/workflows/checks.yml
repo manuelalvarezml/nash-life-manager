@@ -1,0 +1,38 @@
+name: Nash checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      simulate_failure:
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Backend and monitoring
+        run: |
+          python -m pip install aiosqlite==0.21.0 >/dev/null 2>&1
+          python -m compileall -q backend ops >/dev/null 2>&1
+          HOME=$(mktemp -d) python -m unittest discover -s ops >/dev/null 2>&1
+      - name: Frontend
+        working-directory: frontend
+        run: |
+          npm ci --ignore-scripts >/dev/null 2>&1
+          npm run build >/dev/null 2>&1
+      - if: inputs.simulate_failure
+        run: exit 1
