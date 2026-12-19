@@ -1,0 +1,12 @@
+--- a/backend/cloud/handler.py
++++ b/backend/cloud/handler.py
+@@ -48,5 +48,8 @@
+     if event.get('task')=='finance_sync':
+         from backend.cloud.finance import work as finance_work
+-        return finance_work(event,context)
++        outcome = finance_work(event,context)
++        if not outcome.get('ok'):
++            print(json.dumps({'event':'scheduled_sync_failed'}))
++        return outcome
+     if event.get('task')=='request':return work(event,context)
+     if event.get('task') in {'live_delegate','live_save'}:
