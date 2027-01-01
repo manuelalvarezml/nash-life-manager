@@ -1,10 +1,8 @@
-"""Ship reviewed public web changes from the release Mac. No local data in CI."""
+"""Submit reviewed web changes and wait for GitHub to publish them."""
 import argparse
 import json
 from pathlib import Path
 import subprocess
-import sys
-import tempfile
 import time
 import uuid
 
@@ -102,39 +100,24 @@ def merge(number):
 
 
 def publish(commit):
+    """Observe the cloud deployment without local AWS credentials or a second upload."""
     require_main(commit)
     release_id = check_run(commit, 'push', 'main')
-    with tempfile.TemporaryDirectory() as folder:
-        stage = Path(folder)
-        dist = stage / 'frontend' / 'dist'
-        run('gh', 'run', 'download', release_id, '--repo', REPO, '--name', f'nash-web-{commit}',
-            '--dir', str(dist))
-        if not (dist / 'index.html').is_file() or not (dist / 'assets').is_dir():
-            raise SystemExit('Incomplete website.')
-        for item in dist.rglob('*'):
-            if item.is_symlink() or item.relative_to(dist).parts[0] not in {
-                    'assets', 'index.html', 'nash-icon.svg', 'manifest.webmanifest', 'icons.svg', 'favicon.svg'}:
-                raise SystemExit('Unexpected website content.')
-        require_main(commit)
-        (stage / 'deploy').symlink_to(ROOT / 'deploy', target_is_directory=True)
-        subprocess.run([sys.executable, 'deploy/cloud/publish.py', '--web-only'], cwd=stage, check=True)
-        for attempt in range(12):
-            time.sleep(10)
-            if subprocess.run([sys.executable, 'deploy/cloud/verify.py'], cwd=stage,
-                              capture_output=True).returncode == 0:
-                print(f"Verified production website for {commit}.")
-                return
-        raise SystemExit('Published but verification failed. Inspect the CDN before retrying.')
+    jobs = api(f'actions/runs/{release_id}/jobs')['jobs']
+    if not any(j['name'].endswith('Publish frontend') and j['conclusion'] == 'success' for j in jobs):
+        raise SystemExit('No successful frontend deployment found for that run.')
+    require_main(commit)
+    print(f"GitHub Actions verified the production website for {commit}.")
 
 
 if __name__ == '__main__':
-    if sys.platform != 'darwin' or not __debug__ or Path.cwd() != ROOT:
-        raise SystemExit('Run on the release Mac from the repository root with assertions enabled.')
+    if Path.cwd() != ROOT:
+        raise SystemExit('Run from the repository root.')
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--title')
     mode.add_argument('--pr', type=int)
-    mode.add_argument('--deploy', help='Current main SHA, for a deployment retry only')
+    mode.add_argument('--deploy', help='Wait for the current main SHA and confirm its cloud deployment')
     parser.add_argument('files', nargs='*')
     args = parser.parse_args()
     publish(args.deploy or merge(args.pr or propose(args.title, args.files)))

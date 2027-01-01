@@ -46,3 +46,17 @@ jobs:
           retention-days: 7
       - if: inputs.simulate_failure
         run: exit 1
+
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'manuelalvarezml/nash-life-manager'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/deploy-web.yml
+    secrets:
+      NASH_WEB_ROLE: ${{ secrets.NASH_WEB_ROLE }}
+      NASH_WEB_BUCKET: ${{ secrets.NASH_WEB_BUCKET }}
+      NASH_DISTRIBUTION: ${{ secrets.NASH_DISTRIBUTION }}
+      NASH_PLAN: ${{ secrets.NASH_PLAN }}
+      NASH_URL: ${{ secrets.NASH_URL }}

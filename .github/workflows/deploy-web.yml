@@ -1,0 +1,58 @@
+name: Publish Nash website
+on:
+  workflow_call:
+    secrets:
+      NASH_WEB_ROLE: {required: true}
+      NASH_WEB_BUCKET: {required: true}
+      NASH_DISTRIBUTION: {required: true}
+      NASH_PLAN: {required: true}
+      NASH_URL: {required: true}
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    name: Publish frontend
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'manuelalvarezml/nash-life-manager' && github.workflow_ref == 'manuelalvarezml/nash-life-manager/.github/workflows/checks.yml@refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    concurrency:
+      group: nash-web-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /ops/deploy_web.py
+            /ops/web-requirements.txt
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Install pinned AWS SDK
+        run: |
+          python -m pip install --only-binary=:all: --require-hashes -r ops/web-requirements.txt
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          name: nash-web-${{ github.sha }}
+          path: site
+      - name: Assume the website role
+        uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
+        with:
+          role-to-assume: ${{ secrets.NASH_WEB_ROLE }}
+          role-duration-seconds: 900
+          role-session-name: nash-web-${{ github.run_id }}-${{ github.run_attempt }}
+          aws-region: us-east-2
+          mask-aws-account-id: true
+          retry-max-attempts: 3
+      - name: Publish the tested artifact and verify CloudFront
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WEB_BUCKET: ${{ secrets.NASH_WEB_BUCKET }}
+          DISTRIBUTION: ${{ secrets.NASH_DISTRIBUTION }}
+          WEB_PLAN: ${{ secrets.NASH_PLAN }}
+          WEB_URL: ${{ secrets.NASH_URL }}
+        run: python -I ops/deploy_web.py
