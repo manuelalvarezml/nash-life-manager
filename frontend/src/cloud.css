@@ -127,6 +127,9 @@ button:focus-visible, a:focus-visible, summary:focus-visible, input:focus-visibl
 .login-form .login-link { border: 0; padding: 8px; }
 .login-form .login-link:disabled { color: var(--nash-text-muted); opacity: 1; }
 .login-link + .login-link { margin-top: -16px; }
+.login-info { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 20px; }
+.login-info a { color: var(--nash-text-muted); letter-spacing: -.04em; text-underline-offset: 4px; }
+.login-info a:is(:hover, :focus-visible) { color: var(--nash-wine); text-decoration: underline; }
 .mfa-secret { display: block; overflow-wrap: anywhere; padding: 16px; background: var(--nash-lilac-soft); border-radius: 14px; user-select: all; }
 @media (max-width: 760px) {
   .cloud-login { padding: 20px 16px max(20px, env(safe-area-inset-bottom)); }

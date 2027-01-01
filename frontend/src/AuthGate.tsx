@@ -239,6 +239,10 @@ export function AuthGate({ children }: { children: (owner: string, logout: () =>
           {wait > 0 ? `Reenviar código en ${wait} s` : 'Reenviar código'}
         </button>}
         {verifying && <button type="button" className="login-link" disabled={busy} onClick={back}>Volver</button>}
+        {!verifying && <nav className="login-info" aria-label="Información de Nash">
+          <a href="/assets/privacidad-v1.html">Privacidad</a>
+          <a href="/assets/condiciones-v1.html">Condiciones</a>
+        </nav>}
       </form>
     </section>
   </main>;
