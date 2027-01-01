@@ -58,7 +58,7 @@ export function Historial() {
   const loadEntries = () => {
     setLoading(true);
     fetchDiary(50)
-      .then(setEntries)
+      .then(data => { if (Array.isArray(data)) setEntries(data); })
       .catch(() => {})
       .finally(() => setLoading(false));
   };
@@ -151,65 +151,72 @@ export function Historial() {
   const entriesWithoutResponse = entries.filter((e) => !e.nash_response);
 
   return (
-    <div className="max-w-3xl mx-auto px-4 py-6">
-      <div className="flex items-center justify-between mb-6">
-        <h2 className="text-lg font-semibold">Historial de entradas</h2>
-        <div className="flex items-center gap-3">
+    <div className="nash-quiet-page nash-history-page min-w-0">
+      <header className="nash-quiet-hero nash-quiet-hero--history">
+        <div>
+
+          <h1>Historial</h1>
+        </div>
+        <div className="nash-quiet-hero-side">
+          <strong>{entries.length}</strong>
+          <span>entradas recientes</span>
+        </div>
+        <div className="nash-quiet-actions">
           {entriesWithoutResponse.length > 0 && (
             <button
               onClick={handleRegenerate}
               disabled={regenerating}
-              className="text-xs bg-[var(--nash-prussian-soft)] text-[var(--nash-prussian)] px-3 py-1.5 rounded-lg hover:bg-[var(--nash-prussian)]/20 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+              className="nash-pill-action is-primary"
             >
               {regenerating ? 'Procesando...' : `Generar respuestas (${entriesWithoutResponse.length})`}
             </button>
           )}
           <button
             onClick={loadEntries}
-            className="text-xs text-[var(--nash-accent)] hover:underline cursor-pointer"
+            className="nash-pill-action"
           >
             Actualizar
           </button>
         </div>
-      </div>
+      </header>
 
       {loading && (
-        <p className="text-[var(--nash-text-muted)] text-sm">Cargando...</p>
+        <p className="text-[var(--nash-text-muted)] text-lg">Cargando...</p>
       )}
 
       {!loading && entries.length === 0 && (
-        <p className="text-[var(--nash-text-muted)] text-sm">
+        <p className="text-[var(--nash-text-muted)] text-lg">
           No hay entradas todavía. Habla con Nash para empezar.
         </p>
       )}
 
-      <div className="space-y-2">
+      <div className="nash-history-timeline min-w-0 grid-cols-[minmax(0,1fr)]">
         {entries.map((entry) => (
-          <div
+          <article
             key={entry.id}
-            className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded-lg p-4 hover:border-[var(--nash-accent)]/30 transition-colors"
+            className="nash-history-entry min-w-0 [overflow-wrap:anywhere]"
           >
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 mb-2">
-              <span className="text-sm text-[var(--nash-text)]">
+              <span className="nash-history-date">
                 {formatDateTime(entry.timestamp)}
               </span>
               {entry.duration_s != null && entry.duration_s > 0 && (
-                <span className="text-xs bg-[var(--nash-teal-soft)] text-[var(--nash-teal)] px-2 py-0.5 rounded font-medium">
+                <span className="text-lg bg-[var(--nash-teal-soft)] text-[var(--nash-teal)] px-2 py-0.5 rounded font-medium">
                   {formatDuration(entry.duration_s)}
                 </span>
               )}
-              <span className="text-xs bg-[var(--nash-surface-2)] px-2 py-0.5 rounded text-[var(--nash-text-muted)]">
+              <span className="text-lg bg-[var(--nash-surface-2)] px-2 py-0.5 rounded text-[var(--nash-text-muted)]">
                 {TYPE_LABELS[entry.entry_type] || entry.entry_type}
               </span>
               {entry.energy_level != null && entry.energy_level > 0 && (
-                <span className="text-xs text-[var(--nash-text-muted)]">
+                <span className="text-lg text-[var(--nash-text-muted)]">
                   Energia: {entry.energy_level}/10
                 </span>
               )}
             </div>
 
             {entry.summary ? (
-              <p className="text-sm text-[var(--nash-text)] font-medium mb-2">{entry.summary}</p>
+              <h2>{entry.summary}</h2>
             ) : null}
 
             {entry.audio_play_url && (
@@ -222,11 +229,11 @@ export function Historial() {
             )}
 
             {entry.raw_transcript ? (
-              <p className="text-xs text-[var(--nash-text-muted)] line-clamp-3 leading-relaxed">
+              <p className="nash-history-transcript line-clamp-3">
                 {entry.raw_transcript}
               </p>
             ) : (
-              <p className="text-xs text-[var(--nash-text-muted)] italic">Sin transcripcion</p>
+              <p className="text-lg text-[var(--nash-text-muted)] italic">Sin transcripcion</p>
             )}
 
             {/* Nash's response section */}
@@ -234,7 +241,7 @@ export function Historial() {
               <div className="mt-3 pt-3 border-t border-[var(--nash-border)]">
                 <button
                   onClick={() => toggleResponse(entry.id)}
-                  className="inline-flex items-center gap-2 text-xs bg-[var(--nash-prussian-soft)] text-[var(--nash-prussian)] px-3 py-1.5 rounded-lg hover:bg-[var(--nash-prussian)]/20 cursor-pointer transition-colors"
+                  className="inline-flex items-center gap-2 text-lg bg-[var(--nash-prussian-soft)] text-[var(--nash-prussian)] px-3 py-1.5 rounded-lg hover:bg-[var(--nash-prussian)]/20 cursor-pointer transition-colors"
                 >
                   <span>{expandedResponses.has(entry.id) ? '-' : '+'}</span>
                   <span className="font-medium">Respuesta de Nash</span>
@@ -243,8 +250,8 @@ export function Historial() {
                   <div className="mt-3 space-y-3">
                     {/* Initial Nash response */}
                     <div className="bg-[var(--nash-prussian-soft)] rounded-lg p-3">
-                      <p className="text-xs text-[var(--nash-prussian)] font-medium mb-1">Nash</p>
-                      <p className="text-sm text-[var(--nash-text)] whitespace-pre-wrap leading-relaxed">
+                      <p className="text-lg text-[var(--nash-prussian)] font-medium mb-1">Nash</p>
+                      <p className="text-lg text-[var(--nash-text)] whitespace-pre-wrap leading-relaxed">
                         {entry.nash_response}
                       </p>
                     </div>
@@ -259,7 +266,7 @@ export function Historial() {
                             : 'bg-[var(--nash-prussian-soft)]'
                         }`}
                       >
-                        <p className={`text-xs font-medium mb-1 ${
+                        <p className={`text-lg font-medium mb-1 ${
                           msg.role === 'user' ? 'text-[var(--nash-text-muted)]' : 'text-[var(--nash-prussian)]'
                         }`}>
                           {msg.role === 'user' ? 'Tu' : 'Nash'}
@@ -272,7 +279,7 @@ export function Historial() {
                             />
                           </div>
                         )}
-                        <p className="text-sm text-[var(--nash-text)] whitespace-pre-wrap leading-relaxed">
+                        <p className="text-lg text-[var(--nash-text)] whitespace-pre-wrap leading-relaxed">
                           {msg.content}
                         </p>
                       </div>
@@ -280,13 +287,13 @@ export function Historial() {
 
                     {/* Reply input */}
                     {(conversations[entry.id]?.can_continue !== false) && (
-                      <div className="flex gap-2 mt-3 items-center">
+                      <div className="flex flex-wrap gap-2 mt-3 items-center">
                         {/* Mic button */}
                         <button
                           onClick={() => handleMicClick(entry.id)}
                           disabled={replying.has(entry.id) || (isRecording && recordingFor !== entry.id)}
                           className={`
-                            w-10 h-10 rounded-full flex items-center justify-center transition-all cursor-pointer
+                            w-12 h-12 shrink-0 rounded-full flex items-center justify-center transition-all cursor-pointer
                             ${isRecording && recordingFor === entry.id
                               ? 'bg-[var(--nash-error)] text-white animate-pulse'
                               : 'bg-[var(--nash-accent-soft)] text-[var(--nash-accent)] hover:bg-[var(--nash-accent)]/30'
@@ -309,7 +316,7 @@ export function Historial() {
 
                         {/* Recording duration indicator */}
                         {isRecording && recordingFor === entry.id && (
-                          <span className="text-sm text-[var(--nash-error)] font-mono">
+                          <span className="text-lg text-[var(--nash-error)] font-mono">
                             {formatRecordingDuration(duration)}
                           </span>
                         )}
@@ -321,7 +328,7 @@ export function Historial() {
                           onChange={(e) => handleReplyChange(entry.id, e.target.value)}
                           placeholder="O escribe aqui..."
                           disabled={replying.has(entry.id) || (isRecording && recordingFor === entry.id)}
-                          className="flex-1 bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm text-[var(--nash-text)] placeholder-[var(--nash-text-muted)] focus:outline-none focus:border-[var(--nash-accent)] disabled:opacity-50"
+                          className="min-w-0 flex-1 basis-full sm:basis-auto bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-lg text-[var(--nash-text)] placeholder-[var(--nash-text-muted)] focus:outline-none focus:border-[var(--nash-accent)] disabled:opacity-50"
                           onKeyDown={(e) => {
                             if (e.key === 'Enter' && !e.shiftKey) {
                               e.preventDefault();
@@ -332,7 +339,7 @@ export function Historial() {
                         <button
                           onClick={() => handleReply(entry.id)}
                           disabled={replying.has(entry.id) || !replyInputs[entry.id]?.trim() || isRecording}
-                          className="bg-[var(--nash-accent)] text-white rounded-lg px-4 py-2 text-sm font-medium hover:opacity-90 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                          className="bg-[var(--nash-accent)] text-white rounded-lg px-4 py-2 text-lg font-medium hover:opacity-90 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
                         >
                           {replying.has(entry.id) ? '...' : 'Enviar'}
                         </button>
@@ -341,7 +348,7 @@ export function Historial() {
 
                     {/* Conversation limit indicator */}
                     {conversations[entry.id] && (
-                      <p className="text-xs text-[var(--nash-text-muted)] text-center">
+                      <p className="text-lg text-[var(--nash-text-muted)] text-center">
                         {conversations[entry.id].message_count} / {conversations[entry.id].max_messages} mensajes
                         {!conversations[entry.id].can_continue && ' (limite alcanzado)'}
                       </p>
@@ -350,7 +357,7 @@ export function Historial() {
                 )}
               </div>
             )}
-          </div>
+          </article>
         ))}
       </div>
     </div>

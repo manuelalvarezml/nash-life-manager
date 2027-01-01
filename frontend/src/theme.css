@@ -1,0 +1,210 @@
+/* Shared gallery palette for native controls, Tailwind utilities and workspaces. */
+:root {
+  color-scheme: light;
+  --nash-bg: #faf9f4;
+  --nash-surface: #fffefa;
+  --nash-surface-2: #efeee9;
+  --nash-border: #d5d3cb;
+  --nash-field-line: #a6a49d;
+  --nash-text: #262624;
+  --nash-text-muted: #62615d;
+  --nash-accent: #66507f;
+  --nash-accent-soft: var(--nash-lilac-soft);
+  --nash-wine: #674688;
+  --nash-teal: #456320;
+  --nash-brick: #865111;
+  --nash-brick-soft: var(--nash-warning-soft);
+  --nash-success: #406021;
+  --nash-error: #a33131;
+  --nash-error-soft: #ffedec;
+  --nash-warning: #795018;
+  --nash-warning-soft: #fff0d2;
+  --nash-glass: color-mix(in srgb, var(--nash-surface) 89%, transparent);
+  --nash-lime: #adf54b;
+  --nash-lime-soft: #e5f7cb;
+  --nash-lilac-soft: #eee5fc;
+  --nash-lilac: #c9abf2;
+  --nash-prussian: #403949;
+  --nash-prussian-soft: #ede8f2;
+  --nash-wine-soft: var(--nash-lilac-soft);
+  --nash-teal-soft: var(--nash-lime-soft);
+  accent-color: var(--nash-wine);
+}
+:root[data-theme=night] {
+  color-scheme: dark;
+  --nash-bg: #171719;
+  --nash-surface: #242327;
+  --nash-surface-2: #323137;
+  --nash-surface-disabled: #403e45;
+  --nash-border: #48464d;
+  --nash-field-line: #87828c;
+  --nash-text: #faf8ef;
+  --nash-text-muted: #c4c0c9;
+  --nash-accent: #d9bcff;
+  --nash-wine: #d8b8fe;
+  --nash-teal: #b8dd83;
+  --nash-brick: #f2d092;
+  --nash-success: #bded88;
+  --nash-warning: #fed290;
+  --nash-error: #ffb3ae;
+  --nash-error-soft: #4d2d35;
+  --nash-warning-soft: #43362b;
+  --nash-prussian: #e0d5ef;
+  --nash-prussian-soft: #3e364a;
+  --nash-lime-soft: #33422a;
+  --nash-lilac-soft: #473955;
+  --color-white: var(--nash-surface);
+  --color-red-600: var(--nash-error);
+  --color-red-700: var(--nash-error);
+  --color-green-100: var(--nash-lime-soft);
+  --color-green-700: var(--nash-success);
+  --color-gray-100: var(--nash-surface-2);
+  --color-gray-600: var(--nash-text-muted);
+  --color-red-50: var(--nash-error-soft);
+  --color-red-200: #8e5858;
+  --color-amber-100: var(--nash-warning-soft);
+  --color-amber-700: var(--nash-warning);
+  --color-emerald-100: var(--nash-lime-soft);
+  --color-emerald-700: var(--nash-teal);
+  --color-slate-50: var(--nash-surface-2);
+}
+body { background: var(--nash-bg); letter-spacing: -.028em; }
+::selection { color: #262624; background: var(--nash-lime); }
+.cloud-shell:not(.at-home) { background-attachment: fixed; }
+.cloud-shell:not(.at-home) main { min-width: 0; overflow-wrap: anywhere; }
+.cloud-shell:not(.at-home) main h1 {
+  font-size: clamp(36px, 4.1vw, 58px);
+  letter-spacing: -.065em;
+  font-weight: 390;
+  line-height: 1.1;
+  margin: 0 0 16px;
+}
+.cloud-shell:not(.at-home) main h2 { font-weight: 470; letter-spacing: -.045em; }
+.cloud-shell :is(input,textarea,select,button) { font-family: inherit; }
+.cloud-shell :is(input,textarea,select) { color: var(--nash-text); }
+.cloud-shell select {
+  cursor: pointer;
+  padding-inline: 18px 44px;
+  border-radius: 24px;
+  appearance: none;
+  background:
+    linear-gradient(45deg, transparent 50%, currentColor 51%) right 21px center / 6px 6px no-repeat,
+    linear-gradient(-45deg, transparent 50%, currentColor 51%) right 15px center / 6px 6px no-repeat,
+    var(--nash-glass);
+}
+.cloud-shell select option { background: var(--nash-surface); color: var(--nash-text); }
+@supports (appearance: base-select) {
+  .cloud-shell select:not([multiple]), .cloud-shell select::picker(select) { appearance: base-select; }
+  .cloud-shell select:not([multiple]) { background: var(--nash-glass); padding-inline: 18px; align-items: center; }
+  .cloud-shell select::picker(select) {
+    background: var(--nash-surface);
+    padding: 6px;
+    margin-block: 6px;
+    border: 1px solid var(--nash-border);
+    border-radius: 20px;
+    box-shadow: 0 14px 40px #16151b22;
+    font: inherit;
+  }
+  .cloud-shell select option { padding: 10px 14px; border-radius: 14px; }
+  .cloud-shell select option:is(:hover,:focus) { background: var(--nash-lilac-soft); }
+  .cloud-shell select option:checked { color: #242422; background: var(--nash-lime); }
+}
+@media (forced-colors: active) { .cloud-shell select { appearance: auto; } }
+.cloud-shell summary::marker { color: var(--nash-wine); }
+.cloud-shell .workspace-selector { flex-wrap: wrap; max-width: 100%; }
+.cloud-shell label.workspace-selector { align-items: center; flex-direction: row; gap: 12px; }
+.cloud-shell .workspace-selector select { min-width: min(210px,100%); }
+.workspace-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 36px; }
+.workspace-bar span { padding: 10px 24px; background: var(--nash-glass); border-radius: 99px; }
+.cloud-shell button.theme-switch, .cloud-login button.theme-switch {
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  place-items: center;
+  flex-shrink: 0;
+  width: 88px;
+  height: 46px;
+  padding: 3px;
+  gap: 0;
+  position: relative;
+  isolation: isolate;
+  background: color-mix(in srgb, var(--nash-text) 8%, transparent);
+  border: 1px solid var(--nash-border);
+  border-radius: 99px;
+  color: var(--nash-text);
+}
+.theme-switch::before {
+  content: '';
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  width: calc(50% - 3px);
+  background: var(--nash-surface);
+  box-shadow: 0 2px 7px #20153120;
+  border-radius: 99px;
+  transition: transform .25s;
+  z-index: -1;
+}
+.theme-switch[aria-checked=true]::before { transform: translateX(100%); background: var(--nash-lilac); }
+.theme-switch svg { width: 22px; height: 22px; }
+.theme-switch[aria-checked=true] svg:last-child { color: #201c25; }
+.cloud-login button.theme-switch { position: absolute; top: 18px; right: 22px; }
+.cloud-login { padding-top: 82px; }
+.diary-bar > span { gap: .55em; }
+.diary-bar { margin-bottom: 6px; }
+.diary-stage { padding-bottom: 32px; }
+.cloud-shell .voice-dock { overflow: auto; box-shadow: 0 12px 25px #1b152021; }
+.voice-dock-controls { background: #242328eb; border-color: #ffffff33; backdrop-filter: blur(16px); }
+.cloud-shell .voice-dock-label { letter-spacing: -.05em; }
+.voice-dock .voice-note:hover:not(:disabled) { background: #efe1ff; }
+.voice-dock .voice-transcript-button:hover:not(:disabled) { background: var(--nash-lilac); }
+.cloud-shell .voice-error, .at-home .voice-dock .voice-error { color: var(--nash-error); }
+.cloud-shell .nash-pill-action.is-primary { background: var(--nash-text); color: var(--nash-surface); }
+.cloud-shell main button:hover:not(:disabled):not(.theme-switch):not(.garden-controls button) {
+  color: var(--nash-text);
+  background-color: var(--nash-lilac-soft);
+}
+.cloud-shell main :is(.is-active,button[aria-pressed=true],.nash-activity-day-head.is-today strong,button[class*="bg-[var(--nash-lime)]"]) { color: #262624; background: var(--nash-lime); }
+.cloud-shell :is(.finance-overview,.cloud-metrics,.nash-nutrition-today,.nash-goals-toolbar,.nash-goals-panel) { border-radius: 22px; }
+.cloud-shell .cloud-metrics { overflow: clip; }
+.cloud-shell :is(.cloud-metrics article,.finance-overview article,.nash-nutrition-today article) { min-width: 0; }
+.cloud-shell .cloud-metrics { grid-template-columns: repeat(auto-fit,minmax(min(200px,100%),1fr)); }
+#rail-links button[aria-current]:hover { background: var(--gallery-lime); }
+.cloud-shell .nash-activity-header { border: 0; margin-bottom: 0; }
+.cloud-shell .cloud-settings > p { max-width: 62ch; margin-bottom: 18px; }
+.cloud-shell .cloud-settings > button { margin-block: 12px; }
+.cloud-shell .cloud-settings > details { border-top: 1px solid var(--nash-border); }
+.cloud-shell .nash-quiet-actions:empty { display: none; }
+.cloud-shell .nash-activity-grid, .cloud-shell .nash-activity-scroll { background: var(--nash-surface); }
+.cloud-shell .nash-activity-grid [style*="background-color"] { color: #292927; }
+.cloud-shell .nash-activity-grid [style*="background-color"] * { color: inherit; }
+.cloud-shell .nash-goals-toolbar { flex-wrap: wrap; }
+.cloud-shell main :where(button, label, select, textarea, input, article, details) { min-width: 0; }
+.cloud-shell :is(.diary-composer,.voice-dock-transcript,.dock-drafts,.capture-status) { background: var(--nash-surface); color: var(--nash-text); }
+.cloud-shell .diary-composer button:last-child { color: #262624; }
+@media (max-width: 1050px) {
+  .workspace-bar { display: none; }
+  .cloud-shell .cloud-header { gap: 6px; margin-bottom: 24px; }
+  .cloud-header .nash-mark { width: clamp(60px,21vw,112px); }
+  .cloud-header button:last-child { padding-inline: 12px; }
+}
+@media (max-width: 760px) {
+  .cloud-shell .nash-nutrition-today article { padding: 16px; }
+  .cloud-shell .nash-profile-card-header { flex-wrap: wrap; gap: 10px; }
+  .cloud-shell .nash-profile-fields { padding: 14px; }
+  .cloud-shell .nash-quiet-hero-side { max-width: 100%; }
+  .cloud-shell .nash-quiet-hero { grid-template-columns: minmax(0,1fr); gap: 12px; }
+  .cloud-shell .voice-dock-label { width: 100%; max-width: none; justify-content: center; }
+  .voice-dock-controls { padding: 6px; }
+  .diary-bar > span span { display: none; }
+  .diary-bar > span, .diary-bar button[aria-haspopup] { padding-inline: 10px; }
+  .diary-stage { padding-bottom: 8px; }
+  .cloud-shell .theme-switch, .cloud-login .theme-switch { max-width: 78px; }
+  .cloud-shell:not(.at-home) main { padding-inline: 16px; }
+}
+@media (max-width: 380px) {
+  .diary-bar > span { padding-inline: 2px; background: none; }
+  .diary-bar button[aria-haspopup] span { display: none; }
+  .diary-bar button[aria-haspopup] { padding-inline: 7px; }
+  .cloud-shell button.theme-switch { width: 70px; }
+  .cloud-header button:last-child { padding-inline: 7px; }
+  .voice-dock .voice-transcript-button { padding-inline: 8px; }
+}

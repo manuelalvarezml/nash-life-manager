@@ -5,8 +5,8 @@
 Pull requests and pushes to main compile Python, exercise SQLite schema migration
 and persistence in a temporary directory, test incident transitions and release
 gating, and build the locked frontend. Run locally with Python 3.12, aiosqlite
-and Node 22. Use `python -m unittest discover -s ops` and, inside frontend,
-`npm ci --ignore-scripts && npm run build`. CI suppresses test and build output.
+and Node 24. Use `python -m unittest discover -s ops` and, inside frontend,
+`npm ci --ignore-scripts && npm run build`. CI stores a web artifact for seven days after successful main builds.
 Reproduce failures locally with synthetic fixtures. Keep private records, local
 configuration, receipts, model prompts and real test captures out of Git.
 The public tree lacks the Mac cloud runtime and its full test suite. Run the
@@ -18,7 +18,28 @@ NASH_SLACK. No PR checkout or artifacts in the reporter. No AWS access in CI.
 To drill, dispatch checks.yml on main with simulate_failure=true, wait for
 report.yml, then dispatch with false. Dispatch history is separate from push/PR.
 
-Only deploy manually through Codex on the release Mac. Follow the existing
+### Automated web releases
+
+From the root on the release Mac, use the project virtual environment with
+boto3 and a signed-in GitHub CLI. Supply only reviewed source paths.
+
+```sh
+.venv/bin/python ops/ship.py --title "Adjust gallery spacing" -- frontend/src/gallery.css
+```
+
+The command checks main, commits the named paths on a new branch, pushes it,
+opens a PR and waits for the matching Nash checks. It merges the tested head,
+fast-forwards main, waits for the main build and downloads that exact artifact.
+The private web-only publisher and read-only verifier run from an isolated
+directory. No AWS secrets or private runtime are needed on the public runner.
+The Mac must stay online. Unstaged edits and ordinary PRs outside this command
+are never automatically published. After an interrupted PR, resume from its
+branch with `--pr NUMBER`. After merge, use `--deploy MAIN_SHA` only if the site
+has not already published. A failed verification is not a reason to upload twice.
+
+### Private runtime releases
+
+Deploy the backend manually through Codex on the release Mac. Follow the existing
 deploy/cloud runbook for QA, packaging and approvals. At the publish step use
 `python ops/release.py publish --frontend` (or the existing publisher flags).
 This runs the existing publisher and read-only verifier with the same Python,

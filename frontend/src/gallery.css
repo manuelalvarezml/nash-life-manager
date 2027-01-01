@@ -1,0 +1,333 @@
+/* The workspace keeps its full content width inside the space beside the rail. */
+.cloud-shell {
+  --rail: clamp(220px, 16.5vw, 264px);
+  --gallery-mono: 'Geist Mono Variable', 'Martian Mono Variable', monospace;
+  --gallery-lime: #adf54b;
+  max-width: none;
+  padding: 0 var(--rail) 0 0;
+  min-height: 100svh;
+}
+.cloud-shell:not(.at-home) main {
+  max-width: 1240px;
+  margin: auto;
+  padding: 26px 40px 160px;
+}
+.cloud-shell .cloud-header, .rail-scrim { display: none; }
+.gallery-rail, .cloud-home {
+  font-family: var(--gallery-mono);
+  font-weight: 410;
+  color: #292927;
+  --nash-lime: var(--gallery-lime);
+}
+.gallery-rail {
+  position: fixed;
+  z-index: 100;
+  inset: 10px 0 10px auto;
+  width: var(--rail);
+  display: flex;
+  flex-direction: column;
+  gap: clamp(16px, 5svh, 64px);
+  padding: 12px;
+  background: var(--nash-surface);
+  border: 1px solid #29292726;
+  border-right: none;
+  border-radius: 28px 0 0 28px;
+  box-shadow: -12px 10px 60px #26251f09;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.gallery-rail button {
+  display: flex;
+  align-items: center;
+  padding: 0 14px;
+  border: 0;
+  gap: 14px;
+  border-radius: 14px;
+}
+.gallery-rail .rail-logo, .gallery-rail .rail-toggle {
+  justify-content: center;
+  background: #ebeae5;
+  border-radius: 100px;
+  min-height: 54px;
+}
+.rail-logo .nash-mark { width: 99px; }
+#rail-links { display: flex; flex-direction: column; gap: clamp(4px, 1svh, 12px); flex: 1; }
+#rail-links button { min-height: clamp(48px, 7.2svh, 80px); }
+#rail-links button:last-child { margin-top: auto; }
+#rail-links button:hover:not(:disabled) { background: #eee6fa; }
+#rail-links button[aria-current] { background: var(--gallery-lime); }
+#rail-links button[aria-current]::after {
+  content: '';
+  display: block;
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  background: currentColor;
+  border-radius: 50%;
+}
+.rail-number { opacity: .63; letter-spacing: -.05em; }
+.gallery-rail .rail-short, .gallery-rail .rail-toggle { display: none; }
+
+/* A quiet frame for the original transparent sculpture. */
+.at-home { display: flex; flex-direction: column; }
+.cloud-shell {
+  background:
+    radial-gradient(ellipse 54% 76% at 96% 14%, #e0cff6cc, transparent 92%),
+    radial-gradient(ellipse 54% 46% at 59% 103%, #e5f3bded, transparent 89%),
+    #faf9f4;
+  background-origin: content-box;
+  background-repeat: no-repeat;
+}
+
+:root[data-theme=night] .cloud-shell {
+  background: radial-gradient(ellipse at 72% 52%, #403747, transparent 60%) content-box, #171719;
+}
+.at-home main { display: grid; flex: 1; }
+.cloud-home {
+  --pill: #2929270d;
+  --dots: #3532271c;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  padding: clamp(16px, 3svh, 36px) clamp(24px, 3.5vw, 64px) max(18px, env(safe-area-inset-bottom));
+  overflow: clip;
+}
+:root[data-theme=night] .cloud-home {
+  --pill: #ffffff14;
+  --dots: #e2ddff26;
+  color: #faf8ef;
+}
+:root[data-theme=night] .cloud-shell .gallery-rail {
+  background: #202022;
+  color: #fcfaf5;
+  border-color: #ffffff26;
+}
+:root[data-theme=night] .cloud-shell .gallery-rail button:not([aria-current]):is(.rail-logo,.rail-toggle,:hover) { background: #37363a; }
+#rail-links button[aria-current] { color: #22241b; }
+.diary-bar, .diary-stage { width: 100%; max-width: 1536px; margin: auto; }
+.diary-bar { display: flex; align-items: center; justify-content: space-between; }
+.diary-bar > span, .diary-bar button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  min-height: 46px;
+  background: var(--pill);
+  padding: 6px 24px;
+  border: none;
+  border-radius: 99px;
+  letter-spacing: -.045em;
+}
+.diary-bar button[aria-haspopup]:hover:not(:disabled), .diary-composer button:last-child { background: var(--gallery-lime); color: #262721; }
+.diary-stage {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 41% 59%;
+  container-type: inline-size;
+}
+.diary-title {
+  position: relative;
+  padding-left: 4.5cqw;
+  isolation: isolate;
+  animation: nash-copy-in 750ms 80ms cubic-bezier(.22,1,.36,1) both;
+}
+.diary-title::before, .garden::before {
+  content: '';
+  position: absolute;
+  width: 143%;
+  aspect-ratio: 1;
+  inset: 50% auto auto 44%;
+  transform: translate(-50%,-50%);
+  z-index: -1;
+  background: radial-gradient(circle, var(--dots) 1.5px, transparent 2px) 0 0 / 18px 18px;
+  mask-image: radial-gradient(circle, #000 5%, transparent 70%);
+  pointer-events: none;
+}
+.diary-title > span { display: block; text-transform: uppercase; letter-spacing: -.025em; opacity: .74; }
+.diary-title h1 {
+  margin: 24px 0 0;
+  font-size: clamp(38px, 6.25cqw, 96px);
+  line-height: .96;
+  letter-spacing: -.073em;
+  font-weight: 365;
+}
+.garden {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  width: min(100%, 83svh);
+  justify-self: center;
+  animation: nash-garden-in 980ms 140ms cubic-bezier(.22,1,.36,1) both;
+}
+.garden::before {
+  left: 50%;
+  width: 115%;
+  mask-image: radial-gradient(circle, transparent 32%, #000 44%, transparent 70%);
+}
+.garden img {
+  width: 100%;
+  height: auto;
+  filter: drop-shadow(0 24px 22px #322d381c);
+  user-select: none;
+}
+.garden-controls {
+  position: absolute;
+  display: grid;
+  gap: clamp(12px, 1.5cqw, 22px);
+  justify-items: center;
+}
+.garden-controls button {
+  width: clamp(202px, 22cqw, 300px);
+  min-height: clamp(64px, 6.8cqw, 88px);
+  border: 1px solid #ffffff91;
+  border-radius: 99px;
+  backdrop-filter: blur(17px) saturate(130%);
+  box-shadow: 0 12px 25px #23193229, 0 2px 4px #2118270a, inset 0 1px 1px #ffffff59;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  font-size: clamp(18px, 2.1cqw, 28px);
+  font-weight: 460;
+  color: #292927;
+  background: #fffefac2;
+  transition: background .2s, transform .2s, opacity .2s;
+}
+.garden-controls .talk-panel button { color: #fffefa; background: #1a191dc9; border-color: #ffffff55; }
+.garden-controls .note-panel button:hover:not(:disabled) { background: #eee2ff; }
+.garden-controls .talk-panel button:hover:not(:disabled) { color: #24251f; background: var(--gallery-lime); }
+.garden-controls button:hover:not(:disabled) { transform: translateY(-4px); }
+.garden-controls button:active:not(:disabled) { transform: scale(.96); }
+.record-symbol { width: 20px; height: 20px; border: 1.5px solid; border-radius: 50%; display: grid; place-items: center; }
+.record-symbol::after { content: ''; width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
+.is-recording .record-symbol { color: #c53627; }
+.is-recording .record-symbol::after { border-radius: 2px; }
+.garden-controls .voice-glyph { height: 24px; gap: 2px; color: var(--gallery-lime); }
+.garden-controls button:hover:not(:disabled) .voice-glyph { color: inherit; }
+.garden-controls .voice-glyph i { width: 3px; height: 9px; background: currentColor; }
+.garden-controls .voice-glyph i:nth-child(2n) { height: 17px; }
+.garden-controls .voice-glyph i:nth-child(3) { height: 24px; }
+
+.diary-composer {
+  margin: auto;
+  padding: 24px;
+  width: min(520px, 94vw);
+  background: var(--nash-surface);
+  color: var(--nash-text);
+  border-radius: 26px;
+  box-shadow: 0 18px 70px #17171927;
+}
+.diary-composer::backdrop { background: #2525214d; backdrop-filter: blur(8px); }
+.diary-composer form > div { display: flex; justify-content: flex-end; gap: 12px; }
+.diary-composer button { border-radius: 99px; }
+.cloud-shell .diary-composer textarea { resize: vertical; border-radius: 12px; }
+
+/* Keep feedback, drafts and transcripts available beside the rail. */
+.cloud-shell .voice-dock {
+  left: calc((100% - var(--rail)) / 2);
+  max-width: calc(100% - var(--rail) - 20px);
+  max-height: 72svh;
+  overflow: auto;
+  border-radius: 18px;
+}
+.voice-dock-controls { flex-wrap: wrap; justify-content: center; border-radius: 18px; }
+.voice-dock :is(.voice-main,.voice-note,.voice-transcript-button) { border-radius: 40px; }
+.voice-dock .voice-main, .is-live .voice-dock-label i { background: var(--gallery-lime); }
+.voice-dock .voice-main:hover:not(:disabled) { background: #c5ff7d; }
+.voice-dock .voice-transcript-button:hover:not(:disabled) { color: #202721; }
+.voice-dock :is(.voice-dock-transcript,.voice-error,.capture-status,.dock-drafts) {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.cloud-shell .dock-drafts { margin: 0 0 6px; }
+.at-home .voice-dock {
+  position: relative;
+  left: auto;
+  bottom: auto;
+  transform: none;
+  margin: 0 auto;
+  max-width: calc(100% - 20px);
+  background: var(--nash-surface);
+}
+.at-home .voice-dock:not(:empty) { margin-block: 10px 20px; }
+
+.at-home:has(.voice-dock.in-use) .cloud-home { padding-bottom: 0; }
+.at-home:has(.voice-dock.in-use) .diary-stage { padding-block: 8px; }
+.at-home .voice-dock-controls { position: sticky; bottom: 0; }
+.at-home .voice-dock .voice-dock-label { padding-block: 4px; }
+.at-home .voice-dock .voice-transcript-button { min-width: 46px; }
+.at-home .voice-dock .voice-dock-transcript { max-height: 35svh; }
+.at-home .voice-dock .capture-status:last-child { margin: 0; }
+.at-home .voice-dock .voice-error { color: #6d2019; }
+.at-home .voice-dock-label { display: flex; max-width: none; }
+.at-home .voice-dock-controls { padding: 8px 16px; min-height: 54px; }
+
+
+@media (max-width: 1050px) {
+  .cloud-shell { --rail: 0px; }
+  .cloud-shell.at-home { --rail: 68px; }
+  .cloud-shell:not(.at-home) main { padding: 0 clamp(18px, 4vw, 40px) 160px; }
+  .cloud-shell .cloud-header { display: flex; margin-inline: clamp(18px, 4vw, 40px); }
+  .gallery-rail { display: none; inset-block: 6px; }
+  .at-home .gallery-rail, .menu-open .gallery-rail { display: flex; }
+  .menu-open .gallery-rail { width: min(270px, 85vw); gap: 12px; }
+  .menu-open .rail-scrim { display: block; position: fixed; inset: 0; z-index: 99; background: #18181655; }
+  .gallery-rail .rail-toggle { display: flex; padding: 0; min-height: 46px; }
+  .rail-toggle span { width: 20px; height: 8px; border-block: 1.5px solid; }
+  .menu-open .rail-toggle span { height: 0; border-bottom: none; }
+  .gallery-rail .rail-logo { display: none; }
+  .cloud-shell:not(.menu-open) .gallery-rail { padding: 8px; gap: 20px; }
+  .cloud-shell:not(.menu-open) :is(.rail-number,.rail-name) { display: none; }
+  .cloud-shell:not(.menu-open) .rail-short { display: inline; }
+  .cloud-shell:not(.menu-open) #rail-links button { position: relative; justify-content: center; padding: 0; }
+  .cloud-shell:not(.menu-open) #rail-links button[aria-current]::after {
+    position: absolute;
+    bottom: 6px;
+    width: 5px;
+    height: 5px;
+  }
+}
+@media (max-width: 760px) and (orientation: portrait), (max-width: 1050px) and (max-aspect-ratio: 4/5), (max-width: 620px) {
+  .cloud-shell.at-home { --rail: 62px; }
+  .cloud-home { padding: 12px 14px max(10px, env(safe-area-inset-bottom)); }
+  .diary-bar > span, .diary-bar button { gap: 6px; min-height: 44px; padding: 4px 14px; }
+  .diary-stage {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto auto;
+    justify-items: center;
+    gap: clamp(14px, 3svh, 30px);
+    padding-block: 20px 10px;
+  }
+  .diary-title { padding: 0; width: min(92%, 420px); }
+  .diary-title h1 { margin-top: 16px; font-size: clamp(34px, min(15cqw, 6svh), 62px); }
+  .diary-title > span { text-transform: none; line-height: 1.15; }
+  .diary-title > span::first-letter { text-transform: uppercase; }
+  .garden { width: min(108%, 44svh); }
+}
+@media (max-width: 760px) {
+  .garden-controls { gap: 10px; }
+  .garden-controls button { width: clamp(174px, 62cqw, 205px); min-height: clamp(52px, 7svh, 64px); padding: 6px; gap: 8px; }
+  .garden-controls button[aria-busy=true] .voice-glyph { display: none; }
+  .voice-dock .voice-dock-controls { gap: 5px; }
+}
+@media (max-width: 380px) {
+  .cloud-home { padding-inline: 8px; }
+  .diary-bar > span, .diary-bar button { padding-inline: 8px; }
+  .diary-title { width: 100%; }
+  .at-home .voice-dock-controls { padding: 5px; }
+  .at-home .voice-dock-label { overflow-wrap: anywhere; }
+}
+
+@media (min-width: 621px) and (max-width: 760px) and (orientation: landscape) {
+  .cloud-home { padding: 10px; }
+  .diary-title { padding: 0; }
+  .diary-title h1 { font-size: 34px; }
+  .garden { width: min(100%, 80svh); }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .diary-title h1 { margin-top: 10px; }
+  .cloud-home { padding-block: 8px; }
+  .diary-bar > span, .diary-bar button { min-height: 40px; }
+  .garden { width: min(100%, 74svh); }
+}

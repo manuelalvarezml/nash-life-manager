@@ -50,6 +50,7 @@ export async function sendChat(
 }
 
 function parseSSEStream(response: Response): ReadableStream<SSEMessage> {
+  if (!response.ok) throw new Error(`No se completó la solicitud (${response.status}). Revisa el historial antes de repetir.`);
   const reader = response.body!.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -347,6 +348,16 @@ export interface LifeDomain {
   rated_at: string | null;
 }
 
+export interface LifeWheelSnapshot {
+  id: number;
+  snapshot_date: string;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+  ratings: Record<string, number>;
+  average: number;
+}
+
 export type GoalNodeType = 'identity' | 'goal' | 'system' | 'action';
 export type GoalHorizon = 'life' | 'annual' | 'quarterly' | 'monthly' | 'weekly';
 export type GoalRelationType =
@@ -413,6 +424,14 @@ export interface GoalsSummary {
 
 export async function fetchLifeDomains(): Promise<{ domains: LifeDomain[] }> {
   const res = await fetch(`${API_BASE}/goals/domains`);
+  return res.json();
+}
+
+export async function fetchLifeWheelHistory(
+  limit: number = 24,
+): Promise<{ snapshots: LifeWheelSnapshot[] }> {
+  const res = await fetch(`${API_BASE}/goals/wheel/history?limit=${limit}`);
+  if (!res.ok) throw new Error('No se pudo cargar la historia de la rueda');
   return res.json();
 }
 
@@ -566,6 +585,8 @@ export interface DiscoveryMessage {
 export interface ExtractedGoal {
   node_type?: GoalNodeType;
   title: string;
+  parent_title?: string | null;
+  parent_goal_id?: number | null;
   description?: string;
   domain_code?: string;
   domain_tags?: string[];
@@ -604,13 +625,13 @@ export interface DiscoverySession {
   summary: string | null;
 }
 
-export async function startGoalDiscovery(): Promise<{
+export async function startGoalDiscovery(fresh = false): Promise<{
   ok: boolean;
   session?: DiscoverySession;
   resumed?: boolean;
   error?: string;
 }> {
-  const res = await fetch(`${API_BASE}/goals/discovery/start`, {
+  const res = await fetch(`${API_BASE}/goals/discovery/start?fresh=${fresh ? 'true' : 'false'}`, {
     method: 'POST',
   });
   return res.json();
@@ -630,6 +651,47 @@ export async function getDiscoverySession(sessionId: number): Promise<{
   error?: string;
 }> {
   const res = await fetch(`${API_BASE}/goals/discovery/${sessionId}`);
+  return res.json();
+}
+
+export async function fetchLatestGoalReview(): Promise<{
+  ok: boolean;
+  session: DiscoverySession | null;
+  error?: string;
+}> {
+  const res = await fetch(`${API_BASE}/goals/discovery/review/latest`);
+  return res.json();
+}
+
+export async function resumeGoalDiscovery(sessionId: number): Promise<{
+  ok: boolean;
+  session?: DiscoverySession;
+  resumed?: boolean;
+  error?: string;
+}> {
+  const res = await fetch(`${API_BASE}/goals/discovery/${sessionId}/resume`, {
+    method: 'POST',
+  });
+  return res.json();
+}
+
+export async function updateGoalDiscoveryProposal(
+  sessionId: number,
+  extractedGoals: ExtractedGoal[],
+  extractedRelations: ExtractedGoalRelation[],
+): Promise<{
+  ok: boolean;
+  session?: DiscoverySession;
+  error?: string;
+}> {
+  const res = await fetch(`${API_BASE}/goals/discovery/${sessionId}/proposal`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      extracted_goals: extractedGoals,
+      extracted_relations: extractedRelations,
+    }),
+  });
   return res.json();
 }
 
@@ -811,6 +873,7 @@ export interface FoodEntry {
   id: number;
   timestamp: string;
   description: string;
+  transcript: string | null;
   meal_type: 'breakfast' | 'lunch' | 'dinner' | 'snack';
   weight_g: number | null;
   protein_g: number | null;
@@ -818,6 +881,9 @@ export interface FoodEntry {
   fat_g: number | null;
   calories: number | null;
   is_estimated: number;
+  estimate_confidence: number | null;
+  estimation_notes: string | null;
+  parsed_items_json: string | null;
   audio_path: string | null;
   notes: string | null;
 }
@@ -879,10 +945,11 @@ export async function createNutritionEntry(input: {
   entry?: FoodEntry;
   daily_totals?: NutritionDailyTotals;
   error?: string;
+  transcript?: string;
 }> {
   const formData = new FormData();
   formData.append('description', input.description);
-  formData.append('meal_type', input.meal_type || 'snack');
+  formData.append('meal_type', input.meal_type || 'auto');
   if (input.weight_g != null) formData.append('weight_g', String(input.weight_g));
   if (input.protein_g != null) formData.append('protein_g', String(input.protein_g));
   if (input.carbs_g != null) formData.append('carbs_g', String(input.carbs_g));
@@ -963,7 +1030,10 @@ export interface BodyMeasurementSnapshot {
 
 export interface ExerciseSetLog {
   reps: number | null;
-  weight_kg: number;
+  weight_kg: number | null;
+  weight_value?: number | null;
+  weight_unit?: 'kg' | 'lb' | null;
+  duration_sec?: number | null;
   rir: number | null;
   rpe: number | null;
   reached_failure: boolean;
@@ -972,6 +1042,8 @@ export interface ExerciseSetLog {
 }
 
 export interface ExerciseLogEntry {
+  duration_min?: number | null;
+  set_count?: number | null;
   id?: number;
   session_id?: number;
   exercise_name: string;
@@ -1015,7 +1087,10 @@ export interface WorkoutTemplate {
 export interface WorkoutSession {
   id: number;
   date: string;
-  level: 'minimum' | 'optimal';
+  level: 'minimum' | 'optimal' | 'recorded';
+  transcript?: string | null;
+  request_id?: string | null;
+  started_at?: string | null;
   template_id: number | null;
   template_name: string | null;
   focus_code: string | null;
@@ -1027,7 +1102,7 @@ export interface WorkoutSession {
   energy_level: number | null;
   session_rpe: number | null;
   fallback_used: number;
-  plan_source: 'manual' | 'generated' | 'template';
+  plan_source: 'manual' | 'generated' | 'template' | 'voice';
   completed: number;
   created_at: string;
   exercises: Array<Record<string, unknown>>;
@@ -1035,6 +1110,7 @@ export interface WorkoutSession {
 }
 
 export interface WorkoutPlanExercise {
+  catalog_id?: string;
   name: string;
   movement_pattern: string;
   equipment_context: string;
@@ -1045,6 +1121,11 @@ export interface WorkoutPlanExercise {
   rir_target: string;
   failure_guidance: string;
   coaching: string;
+  description?: string;
+  common_mistakes?: string;
+  why_for_user?: string;
+  image_start?: string | null;
+  image_end?: string | null;
   progression_tip: string;
   last_performance?: {
     date?: string;
@@ -1135,6 +1216,17 @@ export interface ExerciseDashboard {
   adherence_7: Record<string, unknown>;
   adherence_28: Record<string, unknown>;
   measurement_protocol: MeasurementProtocol;
+  exercise_catalog: Array<{
+    id: string;
+    name: string;
+    description: string;
+    common_mistakes: string;
+    why_for_user: string;
+    movement_pattern: string;
+    equipment_context: string;
+    image_start: string | null;
+    image_end: string | null;
+  }>;
   today_plan: WorkoutPlan;
 }
 
@@ -1173,6 +1265,39 @@ export async function generateWorkoutPlan(input: {
     body: JSON.stringify(input),
   });
   return res.json();
+}
+
+interface WorkoutVoiceResponse {
+  ok: boolean;
+  transcript?: string;
+  error?: string;
+}
+
+async function sendWorkoutAudio<T extends WorkoutVoiceResponse>(
+  endpoint: string,
+  audioBlob: Blob,
+  requestId?: string,
+): Promise<T> {
+  const formData = new FormData();
+  const extension = audioBlob.type.includes('mp4') ? 'mp4' : 'webm';
+  formData.append('audio', audioBlob, `workout.${extension}`);
+  if (requestId) formData.append('request_id', requestId);
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/exercise/${endpoint}/audio`, { method: 'POST', body: formData });
+  } catch {
+    throw new Error('No pude conectar con Nash. Tu audio sigue aquí para reintentar.');
+  }
+  if (!res.ok) throw new Error('Nash no pudo procesar el audio. Puedes reintentar.');
+  return res.json();
+}
+
+export function generateWorkoutPlanFromAudio(audioBlob: Blob): Promise<WorkoutVoiceResponse & { plan?: WorkoutPlan }> {
+  return sendWorkoutAudio('plan', audioBlob);
+}
+
+export function createWorkoutSessionFromAudio(audioBlob: Blob, requestId: string): Promise<WorkoutVoiceResponse & { session?: WorkoutSession }> {
+  return sendWorkoutAudio('sessions', audioBlob, requestId);
 }
 
 export async function fetchExerciseEquipment(location?: 'home' | 'gym'): Promise<{
@@ -1221,6 +1346,22 @@ export async function createExerciseMeasurement(input: Partial<BodyMeasurementSn
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
+  });
+  return res.json();
+}
+
+export async function createExerciseMeasurementFromAudio(audioBlob: Blob): Promise<{
+  ok: boolean;
+  measurement?: BodyMeasurementSnapshot;
+  transcript?: string;
+  captured_fields?: string[];
+  error?: string;
+}> {
+  const formData = new FormData();
+  formData.append('audio', audioBlob, 'measurements.webm');
+  const res = await fetch(`${API_BASE}/exercise/measurements/audio`, {
+    method: 'POST',
+    body: formData,
   });
   return res.json();
 }
@@ -1325,6 +1466,19 @@ export interface ExpenseEntry {
   is_recurring: number;
   notes: string | null;
   payment_method: string | null;
+  source: string;
+  source_ref: string | null;
+  institution: string | null;
+  merchant_raw: string | null;
+  transaction_kind: string;
+  direction: string;
+  review_status: 'pending' | 'confirmed' | 'ignored';
+  suggested_category_code: string | null;
+  suggested_category_name: string | null;
+  suggested_category_icon: string | null;
+  category_confidence: number | null;
+  category_reason: string | null;
+  imported_at: string | null;
 }
 
 export interface FinanceSummary {
@@ -1365,12 +1519,79 @@ export async function fetchExpenseCategories(): Promise<{
 export async function fetchExpenses(params?: {
   limit?: number;
   month?: string;
+  status?: 'pending' | 'confirmed' | 'ignored';
 }): Promise<{ expenses: ExpenseEntry[] }> {
   const search = new URLSearchParams();
   if (params?.limit != null) search.append('limit', String(params.limit));
   if (params?.month) search.append('month', params.month);
+  if (params?.status) search.append('status', params.status);
   const query = search.toString() ? `?${search.toString()}` : '';
   const res = await fetch(`${API_BASE}/finance/expenses${query}`);
+  return res.json();
+}
+
+export async function reviewExpense(
+  expenseId: number,
+  input: {
+    category_code?: string;
+    description?: string;
+    notes?: string;
+    review_status: 'pending' | 'confirmed' | 'ignored';
+    learn_merchant?: boolean;
+  },
+): Promise<{
+  ok: boolean;
+  expense?: ExpenseEntry;
+  summary?: FinanceSummary;
+  error?: string;
+}> {
+  const res = await fetch(`${API_BASE}/finance/expenses/${expenseId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  return res.json();
+}
+
+export interface FinanceIngestionStatus {
+  connection: {
+    configured?: boolean;
+    last_sync_at?: string;
+    last_error?: string;
+    status?: string;
+    last_result?: { remaining?: number; imported?: number; failed?: number };
+    provider: string;
+    auto_sync: boolean;
+    sync_interval_s: number | null;
+    sync_times?: string[];
+    sync_timezone?: string;
+    query: string;
+    allowed_senders_configured: boolean;
+    credentials_present: boolean;
+    authorized: boolean;
+    dependency_ready: boolean;
+  };
+  stats: {
+    pending: number;
+    confirmed_imports: number;
+    unparsed_notifications?: number;
+    ignored: number;
+    learned_rules: number;
+    last_import_at: string | null;
+  };
+}
+
+export async function fetchFinanceIngestionStatus(): Promise<FinanceIngestionStatus> {
+  const res = await fetch(`${API_BASE}/finance/ingestion/status`);
+  return res.json();
+}
+
+export async function syncFinanceEmail(): Promise<{
+  ok: boolean;
+  stats?: Record<string, number>;
+  error?: string;
+}> {
+  const res = await fetch(`${API_BASE}/finance/ingestion/sync`, { method: 'POST' });
   return res.json();
 }
 
@@ -1606,6 +1827,8 @@ export interface StructuredMemory {
   semantic_unit_id?: number | null;
   occurred_year_start?: number | null;
   occurred_year_end?: number | null;
+  occurred_date?: string | null;
+  date_reference?: string | null;
   age_start?: number | null;
   age_end?: number | null;
   place_name?: string | null;
@@ -1614,18 +1837,52 @@ export interface StructuredMemory {
   emotional_valence?: string | null;
   memory_type?: string | null;
   significance?: number | null;
+  importance_score?: number | null;
+  importance_reason?: string | null;
   sensory_details?: string | null;
   confidence?: number | null;
   user_verified: number;
   notes?: string | null;
 }
 
-export async function fetchMemories(search?: string): Promise<{ memories: StructuredMemory[] }> {
-  const params = new URLSearchParams();
+export interface MemoryArchive {
+  memories: StructuredMemory[];
+  birth_date: string | null;
+  today: string;
+  timezone: string;
+}
+
+export async function fetchMemories(search?: string): Promise<MemoryArchive> {
+  const params = new URLSearchParams({ timeline: 'true' });
   if (search?.trim()) params.set('search', search.trim());
   const response = await fetch(`${API_BASE}/memories${params.size ? `?${params}` : ''}`);
   if (!response.ok) throw new Error('No se pudieron cargar los recuerdos');
   return response.json();
+}
+
+export interface MemoryAudioResult {
+  ok: boolean;
+  transcript?: string;
+  memories?: StructuredMemory[];
+  saved_count?: number;
+  suppressed_count?: number;
+  error?: string;
+}
+
+export async function uploadMemoryAudio(
+  audioBlob: Blob,
+  durationSeconds: number,
+): Promise<MemoryAudioResult> {
+  const formData = new FormData();
+  formData.append('file', audioBlob, 'memory.webm');
+  formData.append('duration_seconds', String(durationSeconds));
+  const response = await fetch(`${API_BASE}/memories/audio`, {
+    method: 'POST',
+    body: formData,
+  });
+  const result: MemoryAudioResult = await response.json();
+  if (!response.ok) throw new Error(result.error || 'No se pudo procesar el recuerdo. Inténtalo de nuevo.');
+  return result;
 }
 
 export async function createMemory(
@@ -1653,5 +1910,65 @@ export async function patchMemory(
 
 export async function deleteMemory(memoryId: number): Promise<{ ok: boolean }> {
   const response = await fetch(`${API_BASE}/memories/${memoryId}`, { method: 'DELETE' });
+  return response.json();
+}
+
+export type ActivityCategory =
+  | 'sleep'
+  | 'personal_care'
+  | 'meals'
+  | 'work'
+  | 'study'
+  | 'exercise'
+  | 'commute'
+  | 'chores'
+  | 'relationships'
+  | 'leisure'
+  | 'creative'
+  | 'admin'
+  | 'rest'
+  | 'health'
+  | 'other';
+
+export interface ActivityEntry {
+  id: number;
+  started_at: string;
+  ended_at: string;
+  duration_min: number;
+  short_name: string;
+  category: ActivityCategory;
+  raw_transcript: string;
+  tags: string[];
+  descriptors: Record<string, string | number | boolean | string[]>;
+  audio_path?: string | null;
+  parse_confidence?: number | null;
+  needs_review: boolean;
+  created_at: string;
+}
+
+export interface ActivityDashboard {
+  ok: boolean;
+  week_start: string;
+  week_end: string;
+  experiment_start: string;
+  entries: ActivityEntry[];
+  error?: string;
+}
+
+export async function fetchActivityDashboard(weekStart?: string): Promise<ActivityDashboard> {
+  const query = weekStart ? `?week_start=${encodeURIComponent(weekStart)}` : '';
+  const response = await fetch(`${API_BASE}/activity/dashboard${query}`);
+  if (!response.ok) throw new Error('No se pudo cargar Actividad');
+  return response.json();
+}
+
+export async function createActivityEntries(input: {
+  audioBlob?: Blob;
+  text?: string;
+}): Promise<{ ok: boolean; transcript?: string; entries?: ActivityEntry[]; error?: string }> {
+  const formData = new FormData();
+  if (input.text?.trim()) formData.append('text', input.text.trim());
+  if (input.audioBlob) formData.append('audio', input.audioBlob, 'activity-recording.webm');
+  const response = await fetch(`${API_BASE}/activity/entries`, { method: 'POST', body: formData });
   return response.json();
 }

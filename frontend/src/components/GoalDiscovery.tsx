@@ -1,6 +1,8 @@
+import { useCaptureTarget, useCapture } from '../hooks/captureContext';
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   startGoalDiscovery,
+  resumeGoalDiscovery,
   chatGoalDiscovery,
   saveDiscoveredGoal,
   endGoalDiscovery,
@@ -20,6 +22,7 @@ import {
 
 interface GoalDiscoveryProps {
   domains: LifeDomain[];
+  sessionId?: number | null;
   onClose: () => void;
   onGoalSaved: () => void;
 }
@@ -87,6 +90,21 @@ interface PendingRelationDraft {
   target_title: string;
   relation_type: string;
   note: string;
+}
+
+interface ProposalInsight {
+  kind: 'tension' | 'gap' | 'inconsistency' | 'reading';
+  level: 'compass' | 'adjustment' | 'tension';
+  title: string;
+  detail: string;
+  solution: string;
+  actionLabel?: string;
+  action?: {
+    type: 'patch_goal' | 'select_goal' | 'select_relation';
+    localId?: string;
+    edgeId?: string;
+    patch?: Partial<PendingGoal>;
+  };
 }
 
 const HORIZON_LABELS: Record<string, string> = {
@@ -159,9 +177,9 @@ const EDGE_CATEGORY_LABELS = {
 } as const;
 
 const EDGE_CATEGORY_COLORS = {
-  dependence: '#2563EB',
-  affinity: '#16A34A',
-  conflict: '#DC2626',
+  dependence: '#7e5e9d',
+  affinity: '#688331',
+  conflict: '#b94f52',
 } as const;
 
 function getEdgeCategory(edge: GraphEdgeView): 'dependence' | 'affinity' | 'conflict' {
@@ -176,17 +194,17 @@ function getEdgeColor(edge: GraphEdgeView, selected: boolean): string {
 }
 
 function getDepthTargetY(depth: number, maxDepth: number, height: number): number {
-  const top = 34;
-  const bottom = Math.max(top + 1, height - 34);
+  const top = 70;
+  const bottom = Math.max(top + 1, height - 90);
   if (maxDepth <= 0) return (top + bottom) / 2;
   return top + (depth / maxDepth) * (bottom - top);
 }
 
 function getColorByChildCount(childrenCount: number): string {
-  if (childrenCount >= 5) return '#16A34A';
-  if (childrenCount >= 3) return '#0EA5E9';
-  if (childrenCount >= 1) return '#14B8A6';
-  return '#6366F1';
+  if (childrenCount >= 5) return '#688331';
+  if (childrenCount >= 3) return '#91b956';
+  if (childrenCount >= 1) return '#a9f54b';
+  return '#cbabff';
 }
 
 function parseDomainTagsInput(raw: string): string[] {
@@ -205,10 +223,30 @@ function makeGoalFingerprint(goal: { title?: string | null; domain_code?: string
 }
 
 function getNodeColor(node: GraphNodeView, selected: boolean, childrenCount: number): string {
-  if (selected) return '#2563EB';
-  if (node.kind === 'pending') return '#F59E0B';
+  if (selected) return '#292927';
+  if (node.kind === 'pending') return '#cbabff';
   if (node.goal?.status === 'abandoned') return '#9CA3AF';
   return getColorByChildCount(childrenCount);
+}
+
+function sortGoalsParentsFirst(goals: PendingGoal[]): PendingGoal[] {
+  const byTitle = new Map(goals.map((goal) => [goal.title.trim().toLowerCase(), goal]));
+  const visited = new Set<string>();
+  const visiting = new Set<string>();
+  const ordered: PendingGoal[] = [];
+
+  const visit = (goal: PendingGoal) => {
+    if (visited.has(goal.local_id) || visiting.has(goal.local_id)) return;
+    visiting.add(goal.local_id);
+    const parent = goal.parent_title ? byTitle.get(goal.parent_title.trim().toLowerCase()) : undefined;
+    if (parent) visit(parent);
+    visiting.delete(goal.local_id);
+    visited.add(goal.local_id);
+    ordered.push(goal);
+  };
+
+  goals.forEach(visit);
+  return ordered;
 }
 
 function nodeSupportsHorizon(nodeType: GoalNodeType): boolean {
@@ -234,12 +272,89 @@ function canParentNode(parentType: GoalNodeType, childType: GoalNodeType): boole
   return false;
 }
 
-export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryProps) {
+function buildWhySuggestion(goal: PendingGoal): string {
+  const parent = goal.parent_title ? ` dentro de "${goal.parent_title}"` : '';
+  if (goal.node_type === 'identity') {
+    return 'Me importa porque quiero reconocerme en esta forma de vivir incluso cuando nadie me esta mirando.';
+  }
+  if (goal.node_type === 'system') {
+    return `Me importa porque convierte una intencion${parent} en una repeticion que no depende del animo del dia.`;
+  }
+  if (goal.node_type === 'action') {
+    return `Me importa porque es el siguiente gesto concreto${parent} y reduce la distancia entre deseo y movimiento.`;
+  }
+  return `Me importa porque acerca una vida que quiero construir${parent}, no solo una idea que suena bien.`;
+}
+
+function buildCadenceSuggestion(goal: PendingGoal): string {
+  const title = goal.title.toLowerCase();
+  if (title.includes('gym') || title.includes('entren') || title.includes('cuerpo')) return '3x/semana';
+  if (title.includes('diario') || title.includes('journal') || title.includes('voz')) return 'diaria';
+  if (title.includes('revision') || title.includes('revisión') || title.includes('plan')) return '1x/semana';
+  return '2x/semana';
+}
+
+function buildTensionSolution(relation: PendingRelation): string {
+  const source = relation.source_title || 'un deseo';
+  const target = relation.target_title || 'otro deseo';
+  if (relation.relation_type === 'costs') {
+    return `Define un presupuesto de tiempo/energia para "${source}" antes de aprobar "${target}". Si ambos siguen, uno debe tener techo claro para no comerse al otro.`;
+  }
+  if (relation.relation_type === 'blocks') {
+    return `No apruebes ambos como acciones simultaneas. Convierte uno en condicion o secuencia: primero desbloquear "${source}", luego avanzar "${target}".`;
+  }
+  return `Mantener ambos solo tiene sentido si viven en tiempos distintos, con una regla visible de prioridad. Si no, Nash debe proponerte postergar uno.`;
+}
+
+function buildCompassInsights(goals: PendingGoal[], relations: PendingRelation[]): ProposalInsight[] {
+  if (goals.length === 0) return [];
+
+  const insights: ProposalInsight[] = [];
+  const identities = goals.filter((goal) => goal.node_type === 'identity');
+  const systems = goals.filter((goal) => goal.node_type === 'system');
+  const actions = goals.filter((goal) => goal.node_type === 'action');
+  const goalsOnly = goals.filter((goal) => goal.node_type === 'goal');
+  const tensions = relations.filter((relation) => ['conflicts_with', 'blocks', 'costs'].includes(relation.relation_type));
+
+  if (goalsOnly.length > systems.length + actions.length) {
+    insights.push({
+      kind: 'reading',
+      level: 'compass',
+      title: 'Mucho deseo, poca maquina',
+      detail: 'Tu mapa tiene mas resultados deseados que sistemas/acciones. Eso suele sentirse inspirador al hablarlo y fragil al vivirlo.',
+      solution: 'Aprobar metas solo si al menos una accion o sistema sostiene cada una. La ambicion necesita una forma repetible, no solo claridad.',
+    });
+  }
+
+  if (tensions.length > 0) {
+    insights.push({
+      kind: 'reading',
+      level: 'compass',
+      title: 'Tus conflictos son informacion, no fracaso',
+      detail: 'Las tensiones muestran donde compiten tiempo, energia, dinero, identidad o afecto. Ahi Nash debe protegerte de prometer de mas.',
+      solution: 'Resolver tensiones antes de calendarizar. Si una solucion total aprueba todo, debe incluir secuencia, techo o prioridad para no crear un conflicto nuevo.',
+    });
+  }
+
+  if (identities.length > 0 && actions.length === 0) {
+    insights.push({
+      kind: 'reading',
+      level: 'compass',
+      title: 'Identidad sin gesto observable',
+      detail: 'Hay formas de ser que quieres cultivar, pero todavia faltan pruebas pequeñas de que esa identidad existe en una semana normal.',
+      solution: 'Por cada identidad importante, crear una accion minima que puedas hacer incluso en dias imperfectos.',
+    });
+  }
+
+  return insights.slice(0, 3);
+}
+
+export function GoalDiscovery({ domains, sessionId, onClose, onGoalSaved }: GoalDiscoveryProps) {
   const [session, setSession] = useState<DiscoverySession | null>(null);
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [textInput, setTextInput] = useState('');
-  const [isRecording, setIsRecording] = useState(false);
+  const capture = useCapture(); const isRecording = capture.isRecording;
   const [error, setError] = useState<string | null>(null);
   const [pendingGoals, setPendingGoals] = useState<PendingGoal[]>([]);
   const [pendingRelations, setPendingRelations] = useState<PendingRelation[]>([]);
@@ -263,14 +378,13 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
   const [updatingParent, setUpdatingParent] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
   const pendingCounterRef = useRef(0);
   const pendingRelationCounterRef = useRef(0);
+  const initStartedRef = useRef(false);
 
   const graphContainerRef = useRef<HTMLDivElement>(null);
   const nodeStateRef = useRef<Record<string, { x: number; y: number; vx: number; vy: number }>>({});
-  const [graphSize, setGraphSize] = useState({ width: 380, height: 260 });
+  const [graphSize, setGraphSize] = useState({ width: 520, height: 440 });
   const [renderVersion, setRenderVersion] = useState(0);
 
   const buildPendingGoals = useCallback((goals: ExtractedGoal[] | undefined): PendingGoal[] => {
@@ -386,24 +500,22 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
 
   // Initialize session + graph
   useEffect(() => {
+    if (initStartedRef.current) return;
+    initStartedRef.current = true;
+
     const init = async () => {
       setLoading(true);
       try {
-        const [sessionResult] = await Promise.all([startGoalDiscovery(), loadGraph()]);
+        const [sessionResult] = await Promise.all([
+          sessionId ? resumeGoalDiscovery(sessionId) : startGoalDiscovery(true),
+          loadGraph(),
+        ]);
 
         if (sessionResult.ok && sessionResult.session) {
           setSession(sessionResult.session);
-          // Do not rehydrate all historical extracted goals when resuming; only add new ones from now on.
-          if (sessionResult.resumed) {
-            setPendingGoals([]);
-            setPendingRelations([]);
-          } else {
-            setPendingGoals(buildPendingGoals(sessionResult.session.extracted_goals));
-            setPendingRelations(buildPendingRelations(sessionResult.session.extracted_relations));
-          }
-          if (sessionResult.resumed) {
-            setError(null);
-          }
+          setPendingGoals(buildPendingGoals(sessionResult.session.extracted_goals));
+          setPendingRelations(buildPendingRelations(sessionResult.session.extracted_relations));
+          setError(null);
         } else {
           setError(sessionResult.error || 'Error starting session');
         }
@@ -414,7 +526,7 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
       }
     };
     init();
-  }, [buildPendingGoals, buildPendingRelations, loadGraph]);
+  }, [buildPendingGoals, buildPendingRelations, loadGraph, sessionId]);
 
   const sendMessage = useCallback(async (text?: string, audioBlob?: Blob) => {
     if (!session || (!text?.trim() && !audioBlob)) return;
@@ -447,43 +559,9 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
     }
   };
 
-  const startRecording = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mediaRecorder = new MediaRecorder(stream, {
-        mimeType: 'audio/webm;codecs=opus',
-      });
-
-      chunksRef.current = [];
-
-      mediaRecorder.ondataavailable = (e) => {
-        if (e.data.size > 0) {
-          chunksRef.current.push(e.data);
-        }
-      };
-
-      mediaRecorder.onstop = () => {
-        stream.getTracks().forEach((t) => t.stop());
-        const audioBlob = new Blob(chunksRef.current, { type: 'audio/webm' });
-        if (audioBlob.size > 0) {
-          sendMessage(undefined, audioBlob);
-        }
-      };
-
-      mediaRecorderRef.current = mediaRecorder;
-      mediaRecorder.start();
-      setIsRecording(true);
-    } catch {
-      setError('No se pudo acceder al microfono');
-    }
-  };
-
-  const stopRecording = () => {
-    if (mediaRecorderRef.current && isRecording) {
-      mediaRecorderRef.current.stop();
-      setIsRecording(false);
-    }
-  };
+  useCaptureTarget({ context: 'goals', label: 'Propuesta de metas', endpoint: `/api/goals/discovery/${session?.id}/chat` }, (result: Awaited<ReturnType<typeof chatGoalDiscovery>>) => {
+    if (result.session) { setSession(result.session); appendPendingGoals(result.extracted_goals); appendPendingRelations(result.extracted_relations); }
+  }, !!session);
 
   const resolveGraphNodeIdByTitle = useCallback((
     title: string,
@@ -592,7 +670,7 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
     setSavingBatchGoals(true);
     setError(null);
 
-    const subset = pendingGoals.slice(0, count);
+    const subset = sortGoalsParentsFirst(pendingGoals.slice(0, count));
     let savedCount = 0;
     let lastSavedGoalId: number | null = null;
     let nextSavedGoals = [...savedGoals];
@@ -751,12 +829,31 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
       });
     }
 
+    for (const goal of pendingGoals) {
+      if (!goal.parent_title) continue;
+      const sourceNodeId = resolveGraphNodeIdByTitle(goal.parent_title);
+      const targetNodeId = `pending-${goal.local_id}`;
+      if (!sourceNodeId || !availableNodeIds.has(sourceNodeId) || !availableNodeIds.has(targetNodeId)) continue;
+      stagedEdges.push({
+        id: `pending-parent-${goal.local_id}`,
+        source_goal_id: sourceNodeId.startsWith('goal-') ? Number(sourceNodeId.replace('goal-', '')) : -1,
+        target_goal_id: -1,
+        relation_type: 'parent_child',
+        kind: 'pending_relation',
+        relation_id: null,
+        note: 'Jerarquía propuesta por Nash',
+        weight: null,
+        sourceNodeId,
+        targetNodeId,
+      });
+    }
+
     return [...persistedEdges, ...stagedEdges];
-  }, [combinedNodes, graphEdges, pendingRelations, resolveGraphNodeIdByTitle]);
+  }, [combinedNodes, graphEdges, pendingGoals, pendingRelations, resolveGraphNodeIdByTitle]);
 
   const hierarchyLayout = useMemo(() => {
     const nodeIds = combinedNodes.map((node) => node.id);
-    const parentEdges = combinedEdges.filter((edge) => edge.kind === 'parent');
+    const parentEdges = combinedEdges.filter((edge) => edge.relation_type === 'parent_child');
     const parentByChild = new Map<string, string[]>();
     const childrenCountByNodeId: Record<string, number> = {};
 
@@ -843,6 +940,136 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
     return pendingRelations.find((relation) => relation.local_id === localId) || null;
   }, [pendingRelations, selectedEdgeId]);
 
+  const proposalInsights = useMemo<ProposalInsight[]>(() => {
+    if (pendingGoals.length === 0) return [];
+
+    const findings: ProposalInsight[] = buildCompassInsights(pendingGoals, pendingRelations);
+    const connectedTitles = new Set<string>();
+    pendingRelations.forEach((relation) => {
+      connectedTitles.add(relation.source_title.trim().toLowerCase());
+      connectedTitles.add(relation.target_title.trim().toLowerCase());
+      if (['conflicts_with', 'blocks', 'costs'].includes(relation.relation_type)) {
+        findings.push({
+          kind: 'tension',
+          level: 'tension',
+          title: `${relation.source_title} ↔ ${relation.target_title}`,
+          detail: relation.note || 'Nash detectó una tensión que conviene resolver antes de comprometer recursos.',
+          solution: buildTensionSolution(relation),
+          actionLabel: 'Ver enlace',
+          action: { type: 'select_relation', edgeId: `pending-relation-${relation.local_id}` },
+        });
+      }
+    });
+
+    pendingGoals.forEach((goal) => {
+      const normalizedTitle = goal.title.trim().toLowerCase();
+      if (goal.parent_title) connectedTitles.add(normalizedTitle);
+      if (goal.parent_title && !resolveGraphNodeIdByTitle(goal.parent_title)) {
+        findings.push({
+          kind: 'inconsistency',
+          level: 'adjustment',
+          title: `Falta el padre de “${goal.title}”`,
+          detail: `La propuesta apunta a “${goal.parent_title}”, pero ese nodo todavía no existe en el mapa.`,
+          solution: 'Aceptar esto limpia el padre propuesto para que no quede una jerarquia falsa. Despues puedes asignarle un padre real desde el detalle.',
+          actionLabel: 'Limpiar padre',
+          action: { type: 'patch_goal', localId: goal.local_id, patch: { parent_title: '' } },
+        });
+      }
+      if (goal.node_type === 'system' && !goal.cadence_text) {
+        const cadence = buildCadenceSuggestion(goal);
+        findings.push({
+          kind: 'gap',
+          level: 'adjustment',
+          title: `“${goal.title}” aún no tiene ritmo`,
+          detail: 'Un sistema necesita una cadencia concreta para convertirse en comportamiento repetible.',
+          solution: `Probar con "${cadence}" como primera version. Luego Nash puede ajustar si tu agenda o energia real no lo sostienen.`,
+          actionLabel: `Usar ${cadence}`,
+          action: { type: 'patch_goal', localId: goal.local_id, patch: { cadence_text: cadence } },
+        });
+      }
+      if (!goal.why_matters) {
+        const why = buildWhySuggestion(goal);
+        findings.push({
+          kind: 'gap',
+          level: 'adjustment',
+          title: `Falta el porqué de “${goal.title}”`,
+          detail: 'Acláralo antes de aprobar para distinguir deseo propio de presión externa.',
+          solution: why,
+          actionLabel: 'Agregar porqué',
+          action: { type: 'patch_goal', localId: goal.local_id, patch: { why_matters: why } },
+        });
+      }
+      if (goal.nash_opinion && findings.filter((item) => item.kind === 'reading').length < 2) {
+        findings.push({
+          kind: 'reading',
+          level: 'compass',
+          title: `Lectura de “${goal.title}”`,
+          detail: goal.nash_opinion,
+          solution: 'Usa esta lectura como espejo, no como mandato. Si te ayuda a elegir mejor, conviertela en ajuste concreto antes de aprobar.',
+          actionLabel: 'Ver nodo',
+          action: { type: 'select_goal', localId: goal.local_id },
+        });
+      }
+    });
+
+    if (pendingGoals.length > 1) {
+      const isolated = pendingGoals.filter((goal) => !connectedTitles.has(goal.title.trim().toLowerCase()));
+      if (isolated.length > 0) {
+        findings.push({
+          kind: 'gap',
+          level: 'adjustment',
+          title: `${isolated.length} ${isolated.length === 1 ? 'nodo aislado' : 'nodos aislados'}`,
+          detail: `Revisa cómo encajan: ${isolated.slice(0, 3).map((goal) => goal.title).join(', ')}.`,
+          solution: 'Antes de aprobarlos todos, conecta cada uno a una identidad, meta o sistema. Si no conecta, probablemente es ruido, no prioridad.',
+          actionLabel: 'Ver primero',
+          action: { type: 'select_goal', localId: isolated[0].local_id },
+        });
+      }
+    }
+
+    return findings.slice(0, 12);
+  }, [pendingGoals, pendingRelations, resolveGraphNodeIdByTitle]);
+
+  const compassInsights = useMemo(
+    () => proposalInsights.filter((insight) => insight.level === 'compass'),
+    [proposalInsights],
+  );
+  const tensionInsights = useMemo(
+    () => proposalInsights.filter((insight) => insight.level === 'tension'),
+    [proposalInsights],
+  );
+  const adjustmentInsights = useMemo(
+    () => proposalInsights.filter((insight) => insight.level === 'adjustment'),
+    [proposalInsights],
+  );
+
+  const handleAcceptInsight = (insight: ProposalInsight) => {
+    const action = insight.action;
+    if (!action) return;
+
+    if (action.type === 'patch_goal' && action.localId && action.patch) {
+      setPendingGoals((prev) =>
+        prev.map((goal) => (
+          goal.local_id === action.localId ? { ...goal, ...action.patch } as PendingGoal : goal
+        )),
+      );
+      setSelectedNodeId(`pending-${action.localId}`);
+      setSelectedEdgeId(null);
+      return;
+    }
+
+    if (action.type === 'select_goal' && action.localId) {
+      setSelectedNodeId(`pending-${action.localId}`);
+      setSelectedEdgeId(null);
+      return;
+    }
+
+    if (action.type === 'select_relation' && action.edgeId) {
+      setSelectedEdgeId(action.edgeId);
+      setSelectedNodeId(null);
+    }
+  };
+
   // Keep selected node valid.
   useEffect(() => {
     if (!selectedNodeId) return;
@@ -851,6 +1078,11 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
       setSelectedNodeId(null);
     }
   }, [combinedNodes, selectedNodeId]);
+
+  useEffect(() => {
+    if (selectedNodeId || selectedEdgeId || pendingGoals.length === 0) return;
+    setSelectedNodeId(`pending-${pendingGoals[0].local_id}`);
+  }, [pendingGoals, selectedEdgeId, selectedNodeId]);
 
   useEffect(() => {
     if (!selectedEdgeId) return;
@@ -924,8 +1156,8 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
 
     const update = () => {
       setGraphSize({
-        width: Math.max(260, el.clientWidth),
-        height: Math.max(220, el.clientHeight),
+        width: Math.max(520, el.clientWidth),
+        height: Math.max(440, el.clientHeight),
       });
     };
 
@@ -1038,21 +1270,22 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
         node.x += node.vx;
         node.y += node.vy;
 
-        const padding = 24;
-        if (node.x < padding) {
-          node.x = padding;
+        const paddingX = 110;
+        const paddingY = 70;
+        if (node.x < paddingX) {
+          node.x = paddingX;
           node.vx *= -0.4;
         }
-        if (node.x > width - padding) {
-          node.x = width - padding;
+        if (node.x > width - paddingX) {
+          node.x = width - paddingX;
           node.vx *= -0.4;
         }
-        if (node.y < padding) {
-          node.y = padding;
+        if (node.y < paddingY) {
+          node.y = paddingY;
           node.vy *= -0.4;
         }
-        if (node.y > height - padding) {
-          node.y = height - padding;
+        if (node.y > height - paddingY) {
+          node.y = height - paddingY;
           node.vy *= -0.4;
         }
       }
@@ -1069,15 +1302,17 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
   }, [combinedEdges, combinedNodes, graphSize.height, graphSize.width, hierarchyLayout.depthByNodeId, hierarchyLayout.maxDepth]);
 
   const renderedNodes = useMemo(
-    () =>
-      combinedNodes.map((node) => {
+    () => {
+      void renderVersion;
+      return combinedNodes.map((node) => {
         const state = nodeStateRef.current[node.id];
         return {
           ...node,
           x: state?.x ?? graphSize.width / 2,
           y: state?.y ?? graphSize.height / 2,
         };
-      }),
+      });
+    },
     [combinedNodes, graphSize.height, graphSize.width, renderVersion],
   );
 
@@ -1236,32 +1471,33 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
   }
 
   return (
-    <div className="fixed inset-0 bg-[var(--nash-bg)] z-50 flex flex-col">
+    <div className="nash-goal-studio fixed inset-0 bg-[var(--nash-bg)] z-50 flex flex-col">
       {/* Header */}
-      <div className="bg-[var(--nash-surface)] border-b border-[var(--nash-border)] px-4 py-3 flex items-center justify-between">
+      <div className="nash-goal-studio-header bg-[var(--nash-surface)] border-b border-[var(--nash-border)] px-4 py-3 flex items-center justify-between">
         <div>
-          <h2 className="font-semibold text-[var(--nash-prussian)]">Explorar Mis Metas</h2>
-          <p className="text-xs text-[var(--nash-text-muted)]">
-            Conversa con Nash y forma tu mapa de metas en tiempo real
+          <span className="nash-kicker">Estudio de metas / propuesta</span>
+          <h2 className="font-semibold text-[var(--nash-prussian)]">Habla sin ordenar. Nash dibuja.</h2>
+          <p className="text-lg text-[var(--nash-text-muted)]">
+            Nada entra a tu life graph hasta que tú lo apruebes. Esta propuesta queda guardada al cerrar.
           </p>
         </div>
         <button
           onClick={handleEndSession}
-          className="text-sm text-[var(--nash-text-muted)] hover:text-[var(--nash-text)] px-3 py-1 border border-[var(--nash-border)] rounded-lg cursor-pointer"
+          className="text-lg text-[var(--nash-text-muted)] hover:text-[var(--nash-text)] px-3 py-1 border border-[var(--nash-border)] rounded-lg cursor-pointer"
         >
-          Terminar
+          Guardar y cerrar
         </button>
       </div>
 
-      <div className="flex-1 flex overflow-hidden">
+      <div className="nash-goal-studio-body flex-1 flex overflow-hidden">
         {/* Main chat area */}
-        <div className="flex-1 flex flex-col min-w-0">
+        <div className="nash-goal-conversation flex-1 flex flex-col min-w-0">
           {/* Messages */}
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          <div className="nash-goal-messages flex-1 overflow-y-auto p-4 space-y-4">
             {(!session?.messages || session.messages.length === 0) && (
               <div className="text-center py-8 text-[var(--nash-text-muted)]">
-                <p className="text-lg mb-2">Hola, estoy aqui para ayudarte a explorar tus metas.</p>
-                <p className="text-sm">Cuentame: ¿que area de tu vida te gustaria mejorar?</p>
+                <p className="text-lg mb-2">Puedes hablar varios minutos y mezclar épocas, dudas y deseos.</p>
+                <p className="text-lg">Nash separará identidades, metas, sistemas y acciones para que revises el mapa.</p>
               </div>
             )}
 
@@ -1277,8 +1513,8 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
                       : 'bg-[var(--nash-surface)] border border-[var(--nash-border)]'
                   }`}
                 >
-                  <p className="text-sm whitespace-pre-wrap">{msg.content}</p>
-                  <p className="text-xs opacity-60 mt-1">{msg.role === 'user' ? 'Tu' : 'Nash'}</p>
+                  <p className="text-lg whitespace-pre-wrap">{msg.content}</p>
+                  <p className="text-lg opacity-60 mt-1">{msg.role === 'user' ? 'Tu' : 'Nash'}</p>
                 </div>
               </div>
             ))}
@@ -1292,7 +1528,7 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
                       <span className="w-2 h-2 bg-[var(--nash-accent)] rounded-full animation-delay-200"></span>
                       <span className="w-2 h-2 bg-[var(--nash-accent)] rounded-full animation-delay-400"></span>
                     </div>
-                    <span className="text-xs text-[var(--nash-text-muted)]">Nash esta pensando...</span>
+                    <span className="text-lg text-[var(--nash-text-muted)]">Nash esta pensando...</span>
                   </div>
                 </div>
               </div>
@@ -1304,49 +1540,26 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
           {/* Error message */}
           {error && (
             <div className="px-4 py-2 bg-red-50 border-t border-red-200">
-              <p className="text-sm text-red-600">{error}</p>
+              <p className="text-lg text-red-600">{error}</p>
             </div>
           )}
 
           {/* Input area */}
-          <div className="border-t border-[var(--nash-border)] p-4 bg-[var(--nash-surface)]">
-            <form onSubmit={handleSubmit} className="flex gap-3">
+          <div className="nash-goal-composer border-t border-[var(--nash-border)] p-4 bg-[var(--nash-surface)]">
+            <form onSubmit={handleSubmit} className="flex flex-wrap gap-3">
               <input
                 type="text"
                 value={textInput}
                 onChange={(e) => setTextInput(e.target.value)}
-                placeholder="Escribe tu mensaje..."
+                placeholder="Escribe un dump o corrige la propuesta..."
                 disabled={sending || isRecording}
-                className="flex-1 bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-4 py-2 text-sm disabled:opacity-50"
+                className="min-w-0 flex-1 basis-full sm:basis-auto bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-4 py-2 text-lg disabled:opacity-50"
               />
-
-              <button
-                type="button"
-                onClick={isRecording ? stopRecording : startRecording}
-                disabled={sending}
-                className={`w-12 h-10 rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
-                  isRecording
-                    ? 'bg-red-500 text-white animate-pulse'
-                    : 'bg-[var(--nash-teal)] text-white hover:opacity-90'
-                } disabled:opacity-50`}
-                title={isRecording ? 'Detener grabacion' : 'Grabar voz'}
-              >
-                {isRecording ? (
-                  <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
-                    <rect x="6" y="6" width="12" height="12" rx="2" />
-                  </svg>
-                ) : (
-                  <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
-                    <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z" />
-                    <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z" />
-                  </svg>
-                )}
-              </button>
 
               <button
                 type="submit"
                 disabled={sending || isRecording || !textInput.trim()}
-                className="px-4 py-2 bg-[var(--nash-accent)] text-white rounded-lg text-sm font-medium hover:opacity-90 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+                className="px-4 py-2 bg-[var(--nash-accent)] text-white rounded-lg text-lg font-medium hover:opacity-90 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
               >
                 Enviar
               </button>
@@ -1355,12 +1568,12 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
         </div>
 
         {/* Right side: graph top + details bottom */}
-        <div className="w-[40%] min-w-[360px] max-w-[560px] border-l border-[var(--nash-border)] bg-[var(--nash-surface)] flex flex-col">
-          <div className="h-[52%] min-h-[260px] border-b border-[var(--nash-border)] flex flex-col">
+        <div className="nash-goal-board w-[46%] min-w-[420px] max-w-[760px] border-l border-[var(--nash-border)] bg-[var(--nash-surface)] flex flex-col">
+          <div className="nash-goal-canvas h-[58%] min-h-[300px] border-b border-[var(--nash-border)] flex flex-col">
             <div className="p-3 border-b border-[var(--nash-border)] flex items-center justify-between gap-2">
               <div>
-                <h3 className="font-semibold text-sm">Mapa de Metas</h3>
-                <p className="text-xs text-[var(--nash-text-muted)]">
+                <h3 className="font-semibold text-lg">Life graph propuesto</h3>
+                <p className="text-lg text-[var(--nash-text-muted)]">
                   {savedGoals.length} guardadas · {pendingGoals.length} pendientes
                 </p>
               </div>
@@ -1368,19 +1581,19 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
                 type="button"
                 onClick={loadGraph}
                 disabled={graphLoading}
-                className="text-xs text-[var(--nash-accent)] hover:underline disabled:opacity-50 cursor-pointer"
+                className="text-lg text-[var(--nash-accent)] hover:underline disabled:opacity-50 cursor-pointer"
               >
                 {graphLoading ? 'Actualizando...' : 'Actualizar'}
               </button>
             </div>
 
-            <div ref={graphContainerRef} className="flex-1 relative bg-[var(--nash-bg)]">
+            <div ref={graphContainerRef} className="nash-goal-graph flex-1 relative overflow-auto bg-[var(--nash-bg)]">
               {combinedNodes.length === 0 ? (
-                <div className="absolute inset-0 flex items-center justify-center text-xs text-[var(--nash-text-muted)] px-4 text-center">
+                <div className="absolute inset-0 flex items-center justify-center text-lg text-[var(--nash-text-muted)] px-4 text-center">
                   Las metas apareceran aqui en forma de nodos.
                 </div>
               ) : (
-                <svg width="100%" height="100%" viewBox={`0 0 ${graphSize.width} ${graphSize.height}`}>
+                <svg width={graphSize.width} height={graphSize.height} viewBox={`0 0 ${graphSize.width} ${graphSize.height}`}>
                   {combinedEdges.map((edge) => {
                     const source = nodeStateRef.current[edge.sourceNodeId];
                     const target = nodeStateRef.current[edge.targetNodeId];
@@ -1398,6 +1611,11 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
                         className="cursor-pointer"
                         onClick={(event) => {
                           event.stopPropagation();
+                          if (edge.id.startsWith('pending-parent-')) {
+                            setSelectedNodeId(edge.targetNodeId);
+                            setSelectedEdgeId(null);
+                            return;
+                          }
                           setSelectedEdgeId(edge.id);
                           setSelectedNodeId(null);
                         }}
@@ -1416,7 +1634,7 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
                         <text
                           x={midX}
                           y={midY - 4}
-                          fontSize="9"
+                          fontSize="18"
                           fill={color}
                           textAnchor="middle"
                           className="pointer-events-none"
@@ -1434,7 +1652,7 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
                       : (node.pendingGoal?.node_type || 'goal');
                     const childrenCount = hierarchyLayout.childrenCountByNodeId[node.id] || 0;
                     const color = getNodeColor(node, selected, childrenCount);
-                    const radius = node.kind === 'pending' ? 16 : 19;
+                    const radius = node.kind === 'pending' ? 28 : 31;
 
                     return (
                       <g
@@ -1456,16 +1674,16 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
                         <text
                           y={4}
                           textAnchor="middle"
-                          fontSize="12"
+                          fontSize="18"
                           fill="white"
                           className="pointer-events-none"
                         >
                           {NODE_TYPE_ICONS[nodeType]}
                         </text>
                         <text
-                          y={radius + 14}
+                          y={radius + 24}
                           textAnchor="middle"
-                          fontSize="10"
+                          fontSize="18"
                           fill="var(--nash-text)"
                           className="pointer-events-none"
                         >
@@ -1480,33 +1698,123 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
           </div>
 
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            {proposalInsights.length > 0 && (
+              <section className="nash-proposal-audit">
+                <div className="nash-proposal-audit-heading">
+                  <span className="nash-kicker">Revisión antes de aprobar</span>
+                  <span>{proposalInsights.length} hallazgos</span>
+                </div>
+
+                {compassInsights.length > 0 && (
+                  <div className="nash-proposal-audit-group">
+                    <div className="nash-proposal-group-title">
+                      <strong>Brújula</strong>
+                      <span>Lecturas generales para recordar cuando el plan se vuelva emocional.</span>
+                    </div>
+                    <div className="nash-proposal-audit-list is-compass">
+                      {compassInsights.map((insight, index) => (
+                        <article
+                          key={`compass-${insight.title}-${index}`}
+                          className={`nash-proposal-insight is-${insight.kind} is-${insight.level}`}
+                        >
+                          <span>Nash</span>
+                          <strong>{insight.title}</strong>
+                          <p>{insight.detail}</p>
+                          <small>{insight.solution}</small>
+                          {insight.actionLabel && (
+                            <button type="button" onClick={() => handleAcceptInsight(insight)}>
+                              {insight.actionLabel}
+                            </button>
+                          )}
+                        </article>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {tensionInsights.length > 0 && (
+                  <div className="nash-proposal-audit-group">
+                    <div className="nash-proposal-group-title">
+                      <strong>Tensiones</strong>
+                      <span>Soluciones compatibles si decides sostener todo sin crear choques nuevos.</span>
+                    </div>
+                    <div className="nash-proposal-audit-list">
+                      {tensionInsights.map((insight, index) => (
+                        <article
+                          key={`tension-${insight.title}-${index}`}
+                          className={`nash-proposal-insight is-${insight.kind} is-${insight.level}`}
+                        >
+                          <span>Tensión</span>
+                          <strong>{insight.title}</strong>
+                          <p>{insight.detail}</p>
+                          <small>{insight.solution}</small>
+                          {insight.actionLabel && (
+                            <button type="button" onClick={() => handleAcceptInsight(insight)}>
+                              {insight.actionLabel}
+                            </button>
+                          )}
+                        </article>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {adjustmentInsights.length > 0 && (
+                  <div className="nash-proposal-audit-group">
+                    <div className="nash-proposal-group-title">
+                      <strong>Mejorar el plan</strong>
+                      <span>Ajustes directos sobre nodos, acciones y sistemas.</span>
+                    </div>
+                    <div className="nash-proposal-audit-list">
+                      {adjustmentInsights.map((insight, index) => (
+                        <article
+                          key={`adjustment-${insight.title}-${index}`}
+                          className={`nash-proposal-insight is-${insight.kind} is-${insight.level}`}
+                        >
+                          <span>{insight.kind === 'gap' ? 'Vacío' : 'Revisar'}</span>
+                          <strong>{insight.title}</strong>
+                          <p>{insight.detail}</p>
+                          <small>{insight.solution}</small>
+                          {insight.actionLabel && (
+                            <button type="button" onClick={() => handleAcceptInsight(insight)}>
+                              {insight.action?.type === 'patch_goal' ? 'Aceptar sugerencia' : insight.actionLabel}
+                            </button>
+                          )}
+                        </article>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
+
             {pendingGoals.length > 1 && (
               <div className="border border-[var(--nash-border)] rounded-lg p-3 bg-[var(--nash-bg)] space-y-2">
-                <p className="text-xs font-medium text-[var(--nash-text-muted)]">Guardado rápido por lote</p>
+                <p className="text-lg font-medium text-[var(--nash-text-muted)]">Aprobación de la propuesta</p>
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
                     onClick={() => handleSaveBatchGoals(2)}
                     disabled={savingBatchGoals || pendingGoals.length < 2}
-                    className="text-xs px-3 py-1.5 bg-[var(--nash-success)] text-white rounded disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+                    className="text-lg px-3 py-1.5 bg-[var(--nash-success)] text-white rounded disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
                   >
-                    {savingBatchGoals ? 'Guardando...' : 'Guardar 2 metas'}
+                    {savingBatchGoals ? 'Aprobando...' : 'Aprobar 2 nodos'}
                   </button>
                   <button
                     type="button"
                     onClick={() => handleSaveBatchGoals(3)}
                     disabled={savingBatchGoals || pendingGoals.length < 3}
-                    className="text-xs px-3 py-1.5 bg-[var(--nash-success)] text-white rounded disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+                    className="text-lg px-3 py-1.5 bg-[var(--nash-success)] text-white rounded disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
                   >
-                    {savingBatchGoals ? 'Guardando...' : 'Guardar 3 metas'}
+                    {savingBatchGoals ? 'Aprobando...' : 'Aprobar 3 nodos'}
                   </button>
                   <button
                     type="button"
                     onClick={() => handleSaveBatchGoals(pendingGoals.length)}
                     disabled={savingBatchGoals}
-                    className="text-xs px-3 py-1.5 border border-[var(--nash-success)] text-[var(--nash-success)] rounded disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+                    className="text-lg px-3 py-1.5 border border-[var(--nash-success)] text-[var(--nash-success)] rounded disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
                   >
-                    Guardar todas ({pendingGoals.length})
+                    Aprobar todo ({pendingGoals.length})
                   </button>
                 </div>
               </div>
@@ -1514,7 +1822,7 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
 
             {pendingRelations.length > 0 && (
               <div className="border border-[var(--nash-border)] rounded-lg p-3 bg-[var(--nash-bg)]">
-                <p className="text-xs font-medium text-[var(--nash-text-muted)]">
+                <p className="text-lg font-medium text-[var(--nash-text-muted)]">
                   {pendingRelations.length} relaciones pendientes detectadas
                 </p>
               </div>
@@ -1522,7 +1830,7 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
 
             {selectedEdge && (
               <div className="space-y-2 border rounded-lg p-3 bg-[var(--nash-bg)]" style={{ borderColor: getEdgeColor(selectedEdge, true) }}>
-                <p className="text-[11px] uppercase tracking-wide font-semibold" style={{ color: getEdgeColor(selectedEdge, true) }}>
+                <p className="text-lg uppercase tracking-wide font-semibold" style={{ color: getEdgeColor(selectedEdge, true) }}>
                   Enlace seleccionado · {EDGE_CATEGORY_LABELS[getEdgeCategory(selectedEdge)]}
                 </p>
                 {selectedPendingRelation ? (
@@ -1531,18 +1839,18 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
                       value={selectedPendingRelation.source_title}
                       onChange={(e) => handlePendingRelationFieldChange(selectedPendingRelation.local_id, 'source_title', e.target.value)}
                       placeholder="Nodo origen"
-                      className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs"
+                      className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg"
                     />
                     <input
                       value={selectedPendingRelation.target_title}
                       onChange={(e) => handlePendingRelationFieldChange(selectedPendingRelation.local_id, 'target_title', e.target.value)}
                       placeholder="Nodo destino"
-                      className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs"
+                      className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg"
                     />
                     <select
                       value={selectedPendingRelation.relation_type}
                       onChange={(e) => handlePendingRelationFieldChange(selectedPendingRelation.local_id, 'relation_type', e.target.value)}
-                      className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs"
+                      className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg"
                     >
                       {RELATION_OPTIONS.map((option) => (
                         <option key={option.value} value={option.value}>{option.label}</option>
@@ -1553,26 +1861,26 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
                       onChange={(e) => handlePendingRelationFieldChange(selectedPendingRelation.local_id, 'note', e.target.value)}
                       placeholder="Nota opcional"
                       rows={2}
-                      className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs"
+                      className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg"
                     />
                     <button
                       type="button"
                       onClick={() => handleDismissPendingRelation(selectedPendingRelation.local_id)}
-                      className="text-xs text-[var(--nash-error)] hover:underline cursor-pointer"
+                      className="text-lg text-[var(--nash-error)] hover:underline cursor-pointer"
                     >
                       Descartar relación pendiente
                     </button>
                   </div>
                 ) : (
                   <>
-                    <p className="text-xs text-[var(--nash-text)]">
+                    <p className="text-lg text-[var(--nash-text)]">
                       {savedGoalById.get(selectedEdge.source_goal_id)?.title || `Meta ${selectedEdge.source_goal_id}`} → {savedGoalById.get(selectedEdge.target_goal_id)?.title || `Meta ${selectedEdge.target_goal_id}`}
                     </p>
-                    <p className="text-xs text-[var(--nash-text-muted)]">
+                    <p className="text-lg text-[var(--nash-text-muted)]">
                       Tipo: {RELATION_LABELS[selectedEdge.relation_type] || selectedEdge.relation_type}
                     </p>
                     {selectedEdge.note && (
-                      <p className="text-xs text-[var(--nash-text-muted)]">{selectedEdge.note}</p>
+                      <p className="text-lg text-[var(--nash-text-muted)]">{selectedEdge.note}</p>
                     )}
                   </>
                 )}
@@ -1580,7 +1888,7 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
                   <button
                     type="button"
                     onClick={() => handleDeleteRelation(selectedEdge.relation_id!)}
-                    className="text-xs text-[var(--nash-error)] hover:underline cursor-pointer"
+                    className="text-lg text-[var(--nash-error)] hover:underline cursor-pointer"
                   >
                     Eliminar enlace
                   </button>
@@ -1589,7 +1897,7 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
             )}
 
             {!selectedSavedGoal && !selectedPendingGoal && !selectedEdge && (
-              <div className="text-xs text-[var(--nash-text-muted)]">
+              <div className="text-lg text-[var(--nash-text-muted)]">
                 Haz click en un nodo o un enlace del grafo para ver su detalle y editar.
               </div>
             )}
@@ -1597,7 +1905,7 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
             {selectedPendingGoal && (
               <div className="space-y-3">
                 <div>
-                  <p className="text-[11px] uppercase tracking-wide text-[var(--nash-warning)] font-semibold">Nodo pendiente</p>
+                  <p className="text-lg uppercase tracking-wide text-[var(--nash-warning)] font-semibold">Nodo pendiente</p>
                   <h4 className="font-semibold text-[var(--nash-text)] mt-1">
                     {NODE_TYPE_ICONS[selectedPendingGoal.node_type || 'goal']} {selectedPendingGoal.title}
                   </h4>
@@ -1607,7 +1915,7 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
                   <select
                     value={selectedPendingGoal.node_type || 'goal'}
                     onChange={(e) => handlePendingGoalFieldChange(selectedPendingGoal.local_id, 'node_type', e.target.value as GoalNodeType)}
-                    className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs"
+                    className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg"
                   >
                     {Object.entries(NODE_TYPE_LABELS).map(([key, label]) => (
                       <option key={key} value={key}>{label}</option>
@@ -1617,35 +1925,41 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
                     value={selectedPendingGoal.title || ''}
                     onChange={(e) => handlePendingGoalFieldChange(selectedPendingGoal.local_id, 'title', e.target.value)}
                     placeholder="Título"
-                    className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs"
+                    className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg"
+                  />
+                  <input
+                    value={selectedPendingGoal.parent_title || ''}
+                    onChange={(e) => handlePendingGoalFieldChange(selectedPendingGoal.local_id, 'parent_title', e.target.value)}
+                    placeholder="Nodo padre propuesto (opcional)"
+                    className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg"
                   />
                   <textarea
                     value={selectedPendingGoal.description || ''}
                     onChange={(e) => handlePendingGoalFieldChange(selectedPendingGoal.local_id, 'description', e.target.value)}
                     placeholder="Descripción"
                     rows={2}
-                    className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs"
+                    className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg"
                   />
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 gap-2">
                     <input
                       value={selectedPendingGoal.domain_code || ''}
                       onChange={(e) => handlePendingGoalFieldChange(selectedPendingGoal.local_id, 'domain_code', e.target.value)}
                       placeholder="Dominio principal"
-                      className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs"
+                      className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg"
                     />
                     <input
                       value={(selectedPendingGoal.domain_tags || []).join(' | ')}
                       onChange={(e) => handlePendingGoalFieldChange(selectedPendingGoal.local_id, 'domain_tags', parseDomainTagsInput(e.target.value))}
                       placeholder="Tags dominio (|)"
-                      className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs"
+                      className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg"
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 gap-2">
                     {nodeSupportsHorizon(selectedPendingGoal.node_type || 'goal') ? (
                       <select
                         value={selectedPendingGoal.horizon || ''}
                         onChange={(e) => handlePendingGoalFieldChange(selectedPendingGoal.local_id, 'horizon', e.target.value)}
-                        className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs"
+                        className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg"
                       >
                         {!nodeRequiresHorizon(selectedPendingGoal.node_type || 'goal') && <option value="">Sin horizonte</option>}
                         {Object.entries(HORIZON_LABELS).map(([key, label]) => (
@@ -1653,7 +1967,7 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
                         ))}
                       </select>
                     ) : (
-                      <div className="bg-[var(--nash-surface)] border border-dashed border-[var(--nash-border)] rounded px-2 py-1.5 text-xs text-[var(--nash-text-muted)]">
+                      <div className="bg-[var(--nash-surface)] border border-dashed border-[var(--nash-border)] rounded px-2 py-1.5 text-lg text-[var(--nash-text-muted)]">
                         Sin horizonte
                       </div>
                     )}
@@ -1661,15 +1975,15 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
                       type="date"
                       value={selectedPendingGoal.start_date || ''}
                       onChange={(e) => handlePendingGoalFieldChange(selectedPendingGoal.local_id, 'start_date', e.target.value || null)}
-                      className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs"
+                      className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg"
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 gap-2">
                     <input
                       type="date"
                       value={selectedPendingGoal.target_date || ''}
                       onChange={(e) => handlePendingGoalFieldChange(selectedPendingGoal.local_id, 'target_date', e.target.value || null)}
-                      className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs"
+                      className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg"
                     />
                     <div />
                   </div>
@@ -1678,70 +1992,70 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
                       value={selectedPendingGoal.cadence_text || ''}
                       onChange={(e) => handlePendingGoalFieldChange(selectedPendingGoal.local_id, 'cadence_text', e.target.value)}
                       placeholder="Cadencia (daily, weekly, 3x/semana...)"
-                      className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs"
+                      className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg"
                     />
                   )}
                   {nodeSupportsActionCosts(selectedPendingGoal.node_type || 'goal') && (
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="grid grid-cols-1 gap-2">
                       <input
                         value={selectedPendingGoal.time_cost_min ?? ''}
                         onChange={(e) => handlePendingGoalFieldChange(selectedPendingGoal.local_id, 'time_cost_min', e.target.value ? Number(e.target.value) : null)}
                         placeholder="Tiempo (min)"
-                        className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs"
+                        className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg"
                       />
                       <input
                         value={selectedPendingGoal.energy_cost ?? ''}
                         onChange={(e) => handlePendingGoalFieldChange(selectedPendingGoal.local_id, 'energy_cost', e.target.value ? Number(e.target.value) : null)}
                         placeholder="Energía 1-5"
-                        className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs"
+                        className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg"
                       />
                       <input
                         value={selectedPendingGoal.attention_cost ?? ''}
                         onChange={(e) => handlePendingGoalFieldChange(selectedPendingGoal.local_id, 'attention_cost', e.target.value ? Number(e.target.value) : null)}
                         placeholder="Atención 1-5"
-                        className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs"
+                        className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg"
                       />
                     </div>
                   )}
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 gap-2">
                     <input
                       value={selectedPendingGoal.importance ?? ''}
                       onChange={(e) => handlePendingGoalFieldChange(selectedPendingGoal.local_id, 'importance', e.target.value ? Number(e.target.value) : null)}
                       placeholder="Importancia"
-                      className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs"
+                      className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg"
                     />
                     <input
                       value={selectedPendingGoal.difficulty ?? ''}
                       onChange={(e) => handlePendingGoalFieldChange(selectedPendingGoal.local_id, 'difficulty', e.target.value ? Number(e.target.value) : null)}
                       placeholder="Dificultad"
-                      className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs"
+                      className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg"
                     />
                     <input
                       value={selectedPendingGoal.commitment ?? ''}
                       onChange={(e) => handlePendingGoalFieldChange(selectedPendingGoal.local_id, 'commitment', e.target.value ? Number(e.target.value) : null)}
                       placeholder="Compromiso"
-                      className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs"
+                      className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg"
                     />
                   </div>
                   <input
                     value={selectedPendingGoal.motivation_type || ''}
                     onChange={(e) => handlePendingGoalFieldChange(selectedPendingGoal.local_id, 'motivation_type', e.target.value)}
                     placeholder="Motivación"
-                    className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs"
+                    className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg"
                   />
                   <textarea
                     value={selectedPendingGoal.why_matters || ''}
                     onChange={(e) => handlePendingGoalFieldChange(selectedPendingGoal.local_id, 'why_matters', e.target.value)}
                     placeholder="Por qué importa"
                     rows={2}
-                    className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs"
+                    className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg"
                   />
                   <textarea
                     value={selectedPendingGoal.nash_opinion || ''}
                     onChange={(e) => handlePendingGoalFieldChange(selectedPendingGoal.local_id, 'nash_opinion', e.target.value)}
                     placeholder="Opinión de Nash"
                     rows={2}
-                    className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs"
+                    className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg"
                   />
                 </div>
 
@@ -1749,14 +2063,14 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
                   <button
                     onClick={() => handleSaveGoal(selectedPendingGoal.local_id)}
                     disabled={savingGoalId === selectedPendingGoal.local_id}
-                    className="flex-1 text-xs py-2 bg-[var(--nash-success)] text-white rounded hover:opacity-90 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+                    className="flex-1 text-lg py-2 bg-[var(--nash-success)] text-white rounded hover:opacity-90 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
                   >
-                    {savingGoalId === selectedPendingGoal.local_id ? 'Guardando...' : 'Guardar nodo'}
+                    {savingGoalId === selectedPendingGoal.local_id ? 'Aprobando...' : 'Aprobar nodo'}
                   </button>
                   <button
                     onClick={() => handleDismissGoal(selectedPendingGoal.local_id)}
                     disabled={savingGoalId === selectedPendingGoal.local_id}
-                    className="text-xs py-2 px-3 text-[var(--nash-text-muted)] hover:text-[var(--nash-error)] cursor-pointer"
+                    className="text-lg py-2 px-3 text-[var(--nash-text-muted)] hover:text-[var(--nash-error)] cursor-pointer"
                   >
                     Descartar
                   </button>
@@ -1768,11 +2082,11 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
               <div className="space-y-4">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <p className="text-[11px] uppercase tracking-wide text-[var(--nash-accent)] font-semibold">Nodo guardado</p>
+                    <p className="text-lg uppercase tracking-wide text-[var(--nash-accent)] font-semibold">Nodo guardado</p>
                     <h4 className="font-semibold text-[var(--nash-text)] mt-1">
                       {NODE_TYPE_ICONS[selectedSavedGoal.node_type]} {selectedSavedGoal.title}
                     </h4>
-                    <p className="text-xs text-[var(--nash-text-muted)] mt-1">
+                    <p className="text-lg text-[var(--nash-text-muted)] mt-1">
                       Estado: {STATUS_LABELS[selectedSavedGoal.status]} · Progreso: {selectedSavedGoal.progress_pct}%
                     </p>
                   </div>
@@ -1780,14 +2094,14 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
                     <button
                       type="button"
                       onClick={() => setEditingGoal((prev) => !prev)}
-                      className="text-xs px-2 py-1 border border-[var(--nash-border)] rounded hover:bg-[var(--nash-bg)] cursor-pointer"
+                      className="text-lg px-2 py-1 border border-[var(--nash-border)] rounded hover:bg-[var(--nash-bg)] cursor-pointer"
                     >
                       {editingGoal ? 'Cerrar edición' : 'Editar'}
                     </button>
                     <button
                       type="button"
                       onClick={handleDeleteSavedGoal}
-                      className="text-xs px-2 py-1 border border-[var(--nash-error)] text-[var(--nash-error)] rounded hover:bg-red-50 cursor-pointer"
+                      className="text-lg px-2 py-1 border border-[var(--nash-error)] text-[var(--nash-error)] rounded hover:bg-red-50 cursor-pointer"
                     >
                       Eliminar nodo
                     </button>
@@ -1795,7 +2109,7 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
                 </div>
 
                 {!editingGoal && (
-                  <div className="text-xs grid grid-cols-1 gap-2">
+                  <div className="text-lg grid grid-cols-1 gap-2">
                     <p><span className="font-medium">Descripción:</span> {selectedSavedGoal.description || '—'}</p>
                     <p><span className="font-medium">Por qué importa:</span> {selectedSavedGoal.why_matters || '—'}</p>
                     <p><span className="font-medium">Tipo:</span> {NODE_TYPE_LABELS[selectedSavedGoal.node_type]}</p>
@@ -1828,51 +2142,51 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
 
                 {editingGoal && goalEditDraft && (
                   <div className="space-y-2 border border-[var(--nash-border)] rounded-lg p-3 bg-[var(--nash-bg)]">
-                    <select value={goalEditDraft.node_type} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, node_type: e.target.value as GoalNodeType })} className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs">
+                    <select value={goalEditDraft.node_type} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, node_type: e.target.value as GoalNodeType })} className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg">
                       {Object.entries(NODE_TYPE_LABELS).map(([key, label]) => (
                         <option key={key} value={key}>{label}</option>
                       ))}
                     </select>
-                    <input value={goalEditDraft.title} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, title: e.target.value })} placeholder="Título" className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs" />
-                    <textarea value={goalEditDraft.description} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, description: e.target.value })} placeholder="Descripción" rows={2} className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs" />
-                    <textarea value={goalEditDraft.why_matters} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, why_matters: e.target.value })} placeholder="Por qué importa" rows={2} className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs" />
-                    <input value={goalEditDraft.domain_tags_input} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, domain_tags_input: e.target.value })} placeholder="Tags de dominio (career|music|ai)" className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs" />
-                    <div className="grid grid-cols-2 gap-2">
-                      <select value={goalEditDraft.domain_code} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, domain_code: e.target.value })} className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs">
+                    <input value={goalEditDraft.title} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, title: e.target.value })} placeholder="Título" className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg" />
+                    <textarea value={goalEditDraft.description} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, description: e.target.value })} placeholder="Descripción" rows={2} className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg" />
+                    <textarea value={goalEditDraft.why_matters} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, why_matters: e.target.value })} placeholder="Por qué importa" rows={2} className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg" />
+                    <input value={goalEditDraft.domain_tags_input} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, domain_tags_input: e.target.value })} placeholder="Tags de dominio (career|music|ai)" className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg" />
+                    <div className="grid grid-cols-1 gap-2">
+                      <select value={goalEditDraft.domain_code} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, domain_code: e.target.value })} className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg">
                         <option value="">Sin dominio principal</option>
                         {domains.map((domain) => (
                           <option key={domain.code} value={domain.code}>{domain.icon} {domain.name_es}</option>
                         ))}
                       </select>
                       {nodeSupportsHorizon(goalEditDraft.node_type) ? (
-                        <select value={goalEditDraft.horizon} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, horizon: e.target.value })} className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs">
+                        <select value={goalEditDraft.horizon} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, horizon: e.target.value })} className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg">
                           {!nodeRequiresHorizon(goalEditDraft.node_type) && <option value="">Sin horizonte</option>}
                           {Object.entries(HORIZON_LABELS).map(([key, label]) => (
                             <option key={key} value={key}>{label}</option>
                           ))}
                         </select>
                       ) : (
-                        <div className="bg-[var(--nash-surface)] border border-dashed border-[var(--nash-border)] rounded px-2 py-1.5 text-xs text-[var(--nash-text-muted)]">
+                        <div className="bg-[var(--nash-surface)] border border-dashed border-[var(--nash-border)] rounded px-2 py-1.5 text-lg text-[var(--nash-text-muted)]">
                           Sin horizonte
                         </div>
                       )}
                     </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <input type="date" value={goalEditDraft.start_date} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, start_date: e.target.value })} className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs" />
-                      <input type="date" value={goalEditDraft.target_date} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, target_date: e.target.value })} className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs" />
+                    <div className="grid grid-cols-1 gap-2">
+                      <input type="date" value={goalEditDraft.start_date} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, start_date: e.target.value })} className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg" />
+                      <input type="date" value={goalEditDraft.target_date} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, target_date: e.target.value })} className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg" />
                     </div>
                     {nodeSupportsCadence(goalEditDraft.node_type) && (
-                      <input value={goalEditDraft.cadence_text} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, cadence_text: e.target.value })} placeholder="Cadencia (daily, weekly, 3x/semana...)" className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs" />
+                      <input value={goalEditDraft.cadence_text} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, cadence_text: e.target.value })} placeholder="Cadencia (daily, weekly, 3x/semana...)" className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg" />
                     )}
                     {nodeSupportsActionCosts(goalEditDraft.node_type) && (
-                      <div className="grid grid-cols-3 gap-2">
-                        <input value={goalEditDraft.time_cost_min} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, time_cost_min: e.target.value })} placeholder="Tiempo (min)" className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs" />
-                        <input value={goalEditDraft.energy_cost} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, energy_cost: e.target.value })} placeholder="Energía 1-5" className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs" />
-                        <input value={goalEditDraft.attention_cost} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, attention_cost: e.target.value })} placeholder="Atención 1-5" className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs" />
+                      <div className="grid grid-cols-1 gap-2">
+                        <input value={goalEditDraft.time_cost_min} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, time_cost_min: e.target.value })} placeholder="Tiempo (min)" className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg" />
+                        <input value={goalEditDraft.energy_cost} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, energy_cost: e.target.value })} placeholder="Energía 1-5" className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg" />
+                        <input value={goalEditDraft.attention_cost} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, attention_cost: e.target.value })} placeholder="Atención 1-5" className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg" />
                       </div>
                     )}
-                    <div className="grid grid-cols-2 gap-2">
-                      <select value={goalEditDraft.status} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, status: e.target.value as Goal['status'] })} className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs">
+                    <div className="grid grid-cols-1 gap-2">
+                      <select value={goalEditDraft.status} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, status: e.target.value as Goal['status'] })} className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg">
                         {Object.entries(STATUS_LABELS).map(([key, label]) => (
                           <option key={key} value={key}>{label}</option>
                         ))}
@@ -1880,41 +2194,41 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
                       <div />
                     </div>
                     <div>
-                      <label className="text-xs text-[var(--nash-text-muted)]">Progreso: {goalEditDraft.progress_pct}%</label>
+                      <label className="text-lg text-[var(--nash-text-muted)]">Progreso: {goalEditDraft.progress_pct}%</label>
                       <input type="range" min={0} max={100} value={goalEditDraft.progress_pct} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, progress_pct: Number(e.target.value) })} className="w-full" />
                     </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <select value={goalEditDraft.motivation_type} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, motivation_type: e.target.value })} className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs">
+                    <div className="grid grid-cols-1 gap-2">
+                      <select value={goalEditDraft.motivation_type} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, motivation_type: e.target.value })} className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg">
                         <option value="">Sin motivación</option>
                         {Object.entries(MOTIVATION_LABELS).map(([key, label]) => (
                           <option key={key} value={key}>{label}</option>
                         ))}
                       </select>
-                      <select value={goalEditDraft.locus_of_control} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, locus_of_control: e.target.value })} className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs">
+                      <select value={goalEditDraft.locus_of_control} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, locus_of_control: e.target.value })} className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg">
                         <option value="">Locus no definido</option>
                         <option value="internal">Interno</option>
                         <option value="external">Externo</option>
                         <option value="mixed">Mixto</option>
                       </select>
                     </div>
-                    <div className="grid grid-cols-3 gap-2">
-                      <input value={goalEditDraft.importance} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, importance: e.target.value })} placeholder="Importancia" className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs" />
-                      <input value={goalEditDraft.difficulty} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, difficulty: e.target.value })} placeholder="Dificultad" className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs" />
-                      <input value={goalEditDraft.commitment} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, commitment: e.target.value })} placeholder="Compromiso" className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs" />
+                    <div className="grid grid-cols-1 gap-2">
+                      <input value={goalEditDraft.importance} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, importance: e.target.value })} placeholder="Importancia" className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg" />
+                      <input value={goalEditDraft.difficulty} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, difficulty: e.target.value })} placeholder="Dificultad" className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg" />
+                      <input value={goalEditDraft.commitment} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, commitment: e.target.value })} placeholder="Compromiso" className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg" />
                     </div>
-                    <div className="grid grid-cols-3 gap-2">
-                      <input value={goalEditDraft.specificity} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, specificity: e.target.value })} placeholder="Especificidad" className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs" />
-                      <input value={goalEditDraft.coherence_score} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, coherence_score: e.target.value })} placeholder="Coherencia" className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs" />
-                      <input value={goalEditDraft.priority_rank} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, priority_rank: e.target.value })} placeholder="Prioridad" className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs" />
+                    <div className="grid grid-cols-1 gap-2">
+                      <input value={goalEditDraft.specificity} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, specificity: e.target.value })} placeholder="Especificidad" className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg" />
+                      <input value={goalEditDraft.coherence_score} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, coherence_score: e.target.value })} placeholder="Coherencia" className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg" />
+                      <input value={goalEditDraft.priority_rank} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, priority_rank: e.target.value })} placeholder="Prioridad" className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg" />
                     </div>
-                    <textarea value={goalEditDraft.nash_opinion} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, nash_opinion: e.target.value })} placeholder="Opinión de Nash" rows={2} className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs" />
-                    <textarea value={goalEditDraft.conflicts_json} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, conflicts_json: e.target.value })} placeholder='Conflictos JSON (ej: [{"goal_id":2,"note":"..."}])' rows={2} className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs font-mono" />
-                    <textarea value={goalEditDraft.synergies_json} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, synergies_json: e.target.value })} placeholder='Sinergias JSON (ej: [{"goal_id":3,"note":"..."}])' rows={2} className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-xs font-mono" />
+                    <textarea value={goalEditDraft.nash_opinion} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, nash_opinion: e.target.value })} placeholder="Opinión de Nash" rows={2} className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg" />
+                    <textarea value={goalEditDraft.conflicts_json} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, conflicts_json: e.target.value })} placeholder='Conflictos JSON (ej: [{"goal_id":2,"note":"..."}])' rows={2} className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg font-mono" />
+                    <textarea value={goalEditDraft.synergies_json} onChange={(e) => setGoalEditDraft({ ...goalEditDraft, synergies_json: e.target.value })} placeholder='Sinergias JSON (ej: [{"goal_id":3,"note":"..."}])' rows={2} className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded px-2 py-1.5 text-lg font-mono" />
                     <div className="flex gap-2">
-                      <button type="button" onClick={handleSaveGoalEdits} disabled={savingGoalEdits} className="flex-1 text-xs py-2 bg-[var(--nash-success)] text-white rounded hover:opacity-90 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed">
+                      <button type="button" onClick={handleSaveGoalEdits} disabled={savingGoalEdits} className="flex-1 text-lg py-2 bg-[var(--nash-success)] text-white rounded hover:opacity-90 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed">
                         {savingGoalEdits ? 'Guardando...' : 'Guardar cambios'}
                       </button>
-                      <button type="button" onClick={() => setEditingGoal(false)} className="text-xs py-2 px-3 text-[var(--nash-text-muted)] border border-[var(--nash-border)] rounded hover:bg-[var(--nash-surface)] cursor-pointer">
+                      <button type="button" onClick={() => setEditingGoal(false)} className="text-lg py-2 px-3 text-[var(--nash-text-muted)] border border-[var(--nash-border)] rounded hover:bg-[var(--nash-surface)] cursor-pointer">
                         Cancelar
                       </button>
                     </div>
@@ -1922,12 +2236,12 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
                 )}
 
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--nash-text-muted)]">Nodo padre (jerarquía)</label>
+                  <label className="text-lg font-medium text-[var(--nash-text-muted)]">Nodo padre (jerarquía)</label>
                   <select
                     value={selectedSavedGoal.parent_goal_id ?? ''}
                     onChange={(e) => handleUpdateParent(e.target.value)}
                     disabled={updatingParent}
-                    className="w-full bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
+                    className="w-full bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-lg"
                   >
                     <option value="">Sin meta padre</option>
                     {savedGoals
@@ -1941,12 +2255,12 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
                 </div>
 
                 <div className="space-y-2 border border-[var(--nash-border)] rounded-lg p-3 bg-[var(--nash-bg)]">
-                  <p className="text-xs font-medium text-[var(--nash-text-muted)]">Crear relación</p>
+                  <p className="text-lg font-medium text-[var(--nash-text-muted)]">Crear relación</p>
 
                   <select
                     value={relationTargetId}
                     onChange={(e) => setRelationTargetId(e.target.value)}
-                    className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
+                    className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-lg"
                   >
                     <option value="">Selecciona meta destino</option>
                     {savedGoals
@@ -1961,7 +2275,7 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
                   <select
                     value={relationType}
                     onChange={(e) => setRelationType(e.target.value as (typeof RELATION_OPTIONS)[number]['value'])}
-                    className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
+                    className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-lg"
                   >
                     {RELATION_OPTIONS.map((option) => (
                       <option key={option.value} value={option.value}>{option.label}</option>
@@ -1972,24 +2286,24 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
                     value={relationNote}
                     onChange={(e) => setRelationNote(e.target.value)}
                     placeholder="Nota opcional sobre esta relación"
-                    className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
+                    className="w-full bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-lg"
                   />
 
                   <button
                     type="button"
                     onClick={handleCreateRelation}
                     disabled={!relationTargetId || savingRelation}
-                    className="w-full text-xs py-2 bg-[var(--nash-accent)] text-white rounded hover:opacity-90 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+                    className="w-full text-lg py-2 bg-[var(--nash-accent)] text-white rounded hover:opacity-90 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
                   >
                     {savingRelation ? 'Creando...' : 'Crear relación'}
                   </button>
                 </div>
 
                 <div className="space-y-2">
-                  <p className="text-xs font-medium text-[var(--nash-text-muted)]">Relaciones de este nodo</p>
+                  <p className="text-lg font-medium text-[var(--nash-text-muted)]">Relaciones de este nodo</p>
 
                   {selectedNodeRelations.length === 0 && (
-                    <p className="text-xs text-[var(--nash-text-muted)]">Aun no tiene relaciones.</p>
+                    <p className="text-lg text-[var(--nash-text-muted)]">Aun no tiene relaciones.</p>
                   )}
 
                   {selectedNodeRelations.map((edge) => {
@@ -2002,7 +2316,7 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
                     return (
                       <div
                         key={edge.id}
-                        className="text-xs border rounded-lg p-2 bg-[var(--nash-bg)] cursor-pointer"
+                        className="text-lg border rounded-lg p-2 bg-[var(--nash-bg)] cursor-pointer"
                         style={{ borderColor: edgeColor }}
                         onClick={() => {
                           setSelectedEdgeId(edge.id);
@@ -2038,7 +2352,7 @@ export function GoalDiscovery({ domains, onClose, onGoalSaved }: GoalDiscoveryPr
             )}
 
             {session && (
-              <div className="pt-3 border-t border-[var(--nash-border)] text-xs text-[var(--nash-text-muted)]">
+              <div className="pt-3 border-t border-[var(--nash-border)] text-lg text-[var(--nash-text-muted)]">
                 <p>Mensajes: {session.messages.length}</p>
                 <p>Metas confirmadas: {session.goals_confirmed || 0}</p>
               </div>
