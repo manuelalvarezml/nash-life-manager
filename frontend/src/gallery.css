@@ -131,7 +131,7 @@
   position: relative;
   padding-left: 4.5cqw;
   isolation: isolate;
-  animation: nash-copy-in 750ms 80ms cubic-bezier(.22,1,.36,1) both;
+  animation: nash-copy-in 240ms cubic-bezier(.22,1,.36,1) both;
 }
 .diary-title::before, .garden::before {
   content: '';
@@ -160,7 +160,6 @@
   place-items: center;
   width: min(100%, 83svh);
   justify-self: center;
-  animation: nash-garden-in 980ms 140ms cubic-bezier(.22,1,.36,1) both;
 }
 .garden::before {
   left: 50%;
@@ -168,6 +167,7 @@
   mask-image: radial-gradient(circle, transparent 32%, #000 44%, transparent 70%);
 }
 .garden img {
+  animation: nash-garden-in 320ms cubic-bezier(.22,1,.36,1) both;
   width: 100%;
   height: auto;
   filter: drop-shadow(0 24px 22px #322d381c);

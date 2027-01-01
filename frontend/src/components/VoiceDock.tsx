@@ -9,9 +9,11 @@ export function VoiceGlyph({ recording = false }: { recording?: boolean }) {
 function downloadDraft(draft: Draft) {
   const blob = draft.audio || new Blob([draft.text], {type:"text/plain"}); const url = URL.createObjectURL(blob); const link = document.createElement("a"); link.href = url; link.download = `nash-${draft.id}.${draft.audio ? draft.audio.type.includes("mp4") ? "m4a" : "webm" : "txt"}`; link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-export function VoiceDock({ home }: { home: boolean }) {
+export function VoiceDock({ home, sectionReady }: { home: boolean; sectionReady: boolean }) {
   const capture = useCapture(); const live = useVoice(); const microphone = useMicrophone(); const [expanded, setExpanded] = useState(false);
   const running = live.active || live.connecting;
+  // A section registers its capture destination on mount. Always allow stopping an existing session.
+  const canRecord = sectionReady || capture.isRecording;
   const status = capture.error || capture.status;
   const showControls = !home || running || microphone || live.captions.length > 0;
   return <aside className={`voice-dock ${microphone || running ? 'in-use' : ''} ${running ? 'is-live' : ''}`} aria-label="Conversación global">
@@ -27,8 +29,8 @@ export function VoiceDock({ home }: { home: boolean }) {
     {showControls && <div className="voice-dock-controls">
       <span className="voice-dock-label"><i />{live.connecting ? 'Conectando' : live.active ? 'Te escucho' : microphone === 'note' ? `${capture.duration}s / 3 min · ${capture.recordingTarget || capture.current.label}` : 'Nash está aquí'}</span>
       {!home && <>
-        <button className="voice-note" disabled={running || capture.busy || (microphone === 'note' && !capture.isRecording)} onClick={() => void capture.toggle()} aria-label={capture.isRecording ? 'Guardar nota' : `Anotar en ${capture.current.label}`}><span className="dock-record-symbol" aria-hidden="true" />{capture.busy ? 'Guardando' : capture.isRecording ? 'Guardar' : 'Anotar'}</button>
-        <button className="voice-main" disabled={microphone === 'note'} onClick={() => { if (running) live.stop(); else void live.start(); }} aria-label={running ? 'Terminar conversación' : 'Conversar con Nash'}><VoiceGlyph recording={live.active} />{running ? 'Terminar' : 'Conversar'}</button>
+        <button className="voice-note" disabled={!canRecord || running || capture.busy || (microphone === 'note' && !capture.isRecording)} onClick={() => void capture.toggle()} aria-label={capture.isRecording ? 'Guardar nota' : `Anotar en ${capture.current.label}`}><span className="dock-record-symbol" aria-hidden="true" />{capture.busy ? 'Guardando' : capture.isRecording ? 'Guardar' : 'Anotar'}</button>
+        <button className="voice-main" disabled={(!sectionReady && !running) || microphone === 'note'} onClick={() => { if (running) live.stop(); else void live.start(); }} aria-label={running ? 'Terminar conversación' : 'Conversar con Nash'}><VoiceGlyph recording={live.active} />{running ? 'Terminar' : 'Conversar'}</button>
       </>}
       {(live.captions.length > 0 || running) && <button className="voice-transcript-button" onClick={() => setExpanded(!expanded)} aria-expanded={expanded} aria-label="Ver transcripción">Aa</button>}
     </div>}

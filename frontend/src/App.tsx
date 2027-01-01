@@ -1,34 +1,31 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { AuthGate } from './AuthGate';
 import { Home } from './components/tabs/Home';
-import { Historial } from './components/tabs/Historial';
-import { PerfilConocimiento } from './components/tabs/PerfilConocimiento';
-import { SobreMi } from './components/tabs/SobreMi';
-import { Metas } from './components/tabs/Metas';
-import { Cuerpo } from './components/tabs/Cuerpo';
-import { Nutricion } from './components/tabs/Nutricion';
-import { Dinero } from './components/tabs/Dinero';
-import { Dev } from './components/tabs/Dev';
-import { Agenda } from './components/tabs/Agenda';
-import { Recuerdos } from './components/tabs/Recuerdos';
-import { Actividad } from './components/tabs/Actividad';
-import { Intenciones } from './components/tabs/Intenciones';
-import { Tendencias } from './components/tabs/Tendencias';
+import './components/MemoryTimeline.css';
 import './cloud.css';
 import './gallery.css';
 import './theme.css';
 import { ThemeSwitch } from './components/ThemeSwitch';
 import { useLive } from './hooks/useLive';
-import { VoiceContext } from './hooks/voiceContext';
+import { useMicrophone, VoiceContext } from './hooks/voiceContext';
 import { VoiceDock } from './components/VoiceDock';
 import { NashMark } from './components/NashMark';
 import { useCapture } from './hooks/captureContext';
 import { CaptureProvider } from './components/CaptureProvider';
 import { noteRoute } from './lib/captureRoutes';
 
-function Sections({ items, active, onChange }: { items: [string, ReactNode][]; active: number; onChange: (value: number) => void }) {
-  return <><label className="workspace-selector">Sección<select value={active} onChange={event => onChange(Number(event.target.value))}>{items.map(([name], index) => <option key={name} value={index}>{name}</option>)}</select></label>{items[active][1]}</>;
+function TabLoadError({ draft, onHome }: { draft: string; onHome: () => void }) {
+  const microphone = useMicrophone();
+  const capture = useCapture();
+  // Browsers can cache failed module requests. Never reload over a draft or a live microphone.
+  return <p role="alert">
+    No se pudo cargar la sección.{' '}
+    {draft || microphone || capture.busy
+      ? <>Termina de guardar tu nota o de hablar antes de recargar. <button onClick={onHome}>Volver al inicio</button></>
+      : <button onClick={() => window.location.reload()}>Recargar Nash</button>}
+  </p>;
 }
+
 function VoiceRuntime({ threadId, children }: { threadId: string; children: ReactNode }) {
   const capture = useCapture(); const live = useLive(threadId, capture.current.context);
   return <VoiceContext.Provider value={live}>{children}</VoiceContext.Provider>;
@@ -39,6 +36,11 @@ const destinations = [
 ] as const;
 
 function Workspace({ owner, logout }: { owner: string; logout: () => Promise<void> }) {
+  const [tabs, setTabs] = useState<typeof import('./WorkspaceTabs') | null>();
+  // Load the other sections after sign-in without blocking the diary or requesting their data.
+  useEffect(() => {
+    void import('./WorkspaceTabs').then(setTabs, () => setTabs(null));
+  }, []);
   const [page, setPage] = useState('Inicio'); const [menu, setMenu] = useState(false); const [debug, setDebug] = useState(false);
   const [threadId] = useState(() => { const key = `nash-thread:${owner}`; const value = localStorage.getItem(key) || crypto.randomUUID(); localStorage.setItem(key, value); return value; });
   const [section, setSection] = useState(0);
@@ -52,6 +54,9 @@ function Workspace({ owner, logout }: { owner: string; logout: () => Promise<voi
     setMenu(false);
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
+  const fallback = tabs === null
+    ? <TabLoadError draft={draft} onHome={() => navigate('Inicio')} />
+    : <p role="status">Cargando…</p>;
   return <CaptureProvider owner={owner} fallback={noteRoute(context, page)}><VoiceRuntime threadId={threadId}>
   <div className={`cloud-shell ${home ? 'at-home' : ''} ${menu ? 'menu-open' : ''}`}
     onKeyDown={event => { if (event.key === 'Escape') setMenu(false); }}>
@@ -82,14 +87,12 @@ function Workspace({ owner, logout }: { owner: string; logout: () => Promise<voi
     <main>
       {!home && <div className="workspace-bar"><span>{page} ({String(destinations.findIndex(([name]) => name === page) + 1).padStart(2, '0')})</span><ThemeSwitch /></div>}
       {page === 'Inicio' && <Home text={draft} setText={setDraft} />}
-      {page === 'Historial' && <Historial />}
-      {page === 'Memoria' && <Sections active={section} onChange={setSection} key="memory" items={[[ 'Recuerdos', <Recuerdos /> ],[ 'Lo que sabe', <PerfilConocimiento /> ],[ 'Sobre mí', <SobreMi /> ],[ 'Tendencias', <Tendencias /> ]]} />}
-      {page === 'Día' && <Sections active={section} onChange={setSection} key="day" items={[[ 'Pendientes', <Intenciones /> ],[ 'Actividad', <Actividad /> ],[ 'Agenda', <Agenda /> ]]} />}
-      {page === 'Salud' && <Sections active={section} onChange={setSection} key="health" items={[[ 'Cuerpo', <Cuerpo /> ],[ 'Nutrición', <Nutricion /> ]]} />}
-      {page === 'Metas' && <Metas />}{page === 'Dinero' && <Dinero />}
-      {page === 'Ajustes' && <section className="cloud-settings"><h1>Ajustes</h1><p>Voz: GPT-Live 1 · español e inglés.</p><p>Conversaciones: transcripción guardada, sin grabación de audio. Anotar conserva tus notas de voz.</p><p>Recordatorios disponibles al consultar Nash. La integración de tiempo y trabajo de Codex se añadirá después.</p><button onClick={() => void logout()}>Cerrar sesión</button><details onToggle={event => setDebug(event.currentTarget.open)}><summary>Diagnóstico</summary>{debug && <Dev />}</details></section>}
+      {!home && page !== 'Ajustes' && (tabs
+        ? <tabs.WorkspaceTabs key={page} page={page} section={section} setSection={setSection} />
+        : fallback)}
+      {page === 'Ajustes' && <section className="cloud-settings"><h1>Ajustes</h1><p>Voz: GPT-Live 1 · español e inglés.</p><p>Conversaciones: transcripción guardada, sin grabación de audio. Anotar conserva tus notas de voz.</p><p>Recordatorios disponibles al consultar Nash. La integración de tiempo y trabajo de Codex se añadirá después.</p><button onClick={() => void logout()}>Cerrar sesión</button><details onToggle={event => setDebug(event.currentTarget.open)}><summary>Diagnóstico</summary>{debug && (tabs ? <tabs.Dev /> : fallback)}</details></section>}
     </main>
-    <VoiceDock home={home} />
+    <VoiceDock home={home} sectionReady={home || page === 'Ajustes' || !!tabs} />
   </div></VoiceRuntime></CaptureProvider>;
 }
 export default function App() { return <AuthGate>{(owner, logout) => <Workspace owner={owner} logout={logout} />}</AuthGate>; }
