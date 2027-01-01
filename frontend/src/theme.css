@@ -208,3 +208,23 @@ body { background: var(--nash-bg); letter-spacing: -.028em; }
   .cloud-header button:last-child { padding-inline: 7px; }
   .voice-dock .voice-transcript-button { padding-inline: 8px; }
 }
+
+/* Tailwind foreground utilities otherwise lose to the base button inheritance. */
+.cloud-shell .text-white { color: var(--nash-surface); }
+.cloud-shell .nash-memory-archive header > div { flex-wrap: wrap; }
+.cloud-shell .nash-memory-archive form { flex: 1; min-width: 0; }
+.cloud-shell .nash-memory-archive header button { flex-shrink: 0; }
+.cloud-shell .nash-wheel-panel > div:first-child { flex-wrap: wrap; gap: 12px; }
+@media (max-width: 760px) {
+  .cloud-shell .nash-memory-archive header > div { display: grid; grid-template-columns: 1fr 1fr; }
+  .cloud-shell .nash-memory-archive form { display: contents; }
+  .cloud-shell .nash-memory-archive input { grid-column: 1 / -1; }
+  .cloud-shell .nash-wheel-panel { padding: 16px; }
+}
+
+/* Full-screen editors must cover both the fixed rail and the voice dock. */
+.cloud-shell main .fixed.inset-0 { z-index: 120; }
+.cloud-shell .nash-review-editor-backdrop { z-index: 130; background: #15121b70; }
+.cloud-shell .nash-review-graph-node.is-goal rect { fill: var(--nash-lime-soft); }
+.cloud-shell .nash-review-graph-node.is-action rect { fill: var(--nash-warning-soft); }
+.cloud-shell .nash-review-graph-node.is-identity rect { fill: var(--nash-lilac-soft); }

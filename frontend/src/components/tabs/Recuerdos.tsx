@@ -274,14 +274,18 @@ export function Recuerdos() {
             </div>
             <div className="flex gap-2">
               <form onSubmit={(event) => event.preventDefault()} className="flex gap-2">
-                <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar lugar, persona, tema..." className="w-full md:w-72 rounded-xl border border-[var(--nash-border)] px-4 py-2 text-lg" />
+                <input value={search} onChange={(event) => setSearch(event.target.value)} aria-label="Buscar recuerdos por lugar, persona o tema" placeholder="Buscar recuerdos" className="w-full md:w-72 rounded-xl border border-[var(--nash-border)] px-4 py-2 text-lg" />
                 <button className="rounded-xl bg-[var(--nash-prussian)] px-4 py-2 text-lg font-semibold text-white cursor-pointer">Buscar</button>
               </form>
               <button onClick={() => setArchiveOpen(false)} className="rounded-xl px-3 text-[var(--nash-text-muted)] cursor-pointer">Cerrar</button>
             </div>
           </header>
 
-          <div className="overflow-x-auto">
+          {!loading && !filteredMemories.length ? (
+            <p className="p-5 text-[var(--nash-text-muted)]">
+              {search ? 'No hay recuerdos importantes para esta búsqueda.' : 'Tu historia empieza con un recuerdo importante. Pulsa Anotar para contarlo.'}
+            </p>
+          ) : <div className="overflow-x-auto">
             <table className="w-full min-w-[1050px] border-collapse text-left">
               <thead className="bg-[var(--nash-bg)] text-lg uppercase tracking-wider text-[var(--nash-text-muted)]">
                 <tr>
@@ -329,12 +333,9 @@ export function Recuerdos() {
                     </td>
                   </tr>
                 ))}
-                {!loading && !filteredMemories.length && (
-                  <tr><td colSpan={7} className="px-5 py-16 text-center text-[var(--nash-text-muted)]">{search ? 'No hay recuerdos importantes para esta búsqueda.' : 'Tu historia empieza con un recuerdo importante. Pulsa Agregar para contarlo.'}</td></tr>
-                )}
               </tbody>
             </table>
-          </div>
+          </div>}
         </section>
       )}
 
