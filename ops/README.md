@@ -14,39 +14,53 @@ private release checks on the Mac as before.
 
 The separate workflow_run reporter reads run metadata only, compares the same
 event, branch and source repository and posts changes to private #nash using
-NASH_SLACK. No PR checkout or artifacts in the reporter. No AWS access in CI.
+NASH_SLACK. No PR checkout or artifacts in the reporter. The test and report jobs have no AWS permissions.
 To drill, dispatch checks.yml on main with simulate_failure=true, wait for
 report.yml, then dispatch with false. Dispatch history is separate from push/PR.
 
 ### Automated web releases
 
-From the root on the release Mac, use the project virtual environment with
-boto3 and a signed-in GitHub CLI. Supply only reviewed source paths.
+Each push to main, including a merged PR, starts Nash checks. After the tests
+pass, deploy-web.yml downloads the exact artifact from the same run, checks
+that the free plan is active and the commit is current, uploads assets before
+index.html, invalidates CloudFront and compares live bytes with the build.
+Releases run serially. PRs, forks and manual test drills cannot deploy.
+
+Only the deployment job requests AWS credentials. Its 15-minute OIDC session
+uses NASH_WEB_ROLE. The role trusts the immutable repository subject for main,
+the deploy-web.yml reusable workflow on main and the STS audience. Allow only
+PutObject on the website assets and named root files in NASH_WEB_BUCKET,
+CreateInvalidation and GetInvalidation on NASH_DISTRIBUTION, and GetSubscription
+on NASH_PLAN. The verification target is NASH_URL. These five deployment
+settings live in Actions secrets. Never add AWS keys or private runtime files.
+
+To submit a reviewed change from a working copy with Python, Git and an
+authenticated GitHub CLI, run from the root with explicit web paths.
 
 ```sh
-.venv/bin/python ops/ship.py --title "Adjust gallery spacing" -- frontend/src/gallery.css
+python3 ops/ship.py --title "Adjust gallery spacing" -- frontend/src/gallery.css
 ```
 
-The command checks main, commits the named paths on a new branch, pushes it,
-opens a PR and waits for the matching Nash checks. It merges the tested head,
-fast-forwards main, waits for the main build and downloads that exact artifact.
-The private web-only publisher and read-only verifier run from an isolated
-directory. No AWS secrets or private runtime are needed on the public runner.
-The Mac must stay online. Unstaged edits and ordinary PRs outside this command
-are never automatically published. After an interrupted PR, resume from its
-branch with `--pr NUMBER`. After merge, use `--deploy MAIN_SHA` only if the site
-has not already published. A failed verification is not a reason to upload twice.
+The command commits the named paths on a new branch, pushes it, opens a PR,
+waits for checks, merges the tested head and fast-forwards main. After the
+merge, deployment runs independently of the submitting computer. The command
+waits for the cloud result. Resume a pending PR on its branch with `--pr NUMBER`.
+Use `--deploy MAIN_SHA` to check the result without uploading anything.
+For a failed deployment inspect the job first. Re-run failed jobs on the current
+main push if needed while the artifact is retained. For rollback, revert the
+change through a PR. Never replay a superseded release.
 
 ### Private runtime releases
 
 Deploy the backend manually through Codex on the release Mac. Follow the existing
 deploy/cloud runbook for QA, packaging and approvals. At the publish step use
-`python ops/release.py publish --frontend` (or the existing publisher flags).
+`python ops/release.py publish` with the runtime flags only. Ensure the local
+frontend build matches the live release for the private verifier.
 This runs the existing publisher and read-only verifier with the same Python,
 then asks nash-ops to announce success. Direct publisher calls bypass alerts.
 If verification or notification fails, inspect the release before retrying.
 Never republish just to retry a notification. Never use optimized Python
-because the private scripts use assertions. No app deployment occurs on merge.
+because the private scripts use assertions. Backend deployment stays separate.
 
 ## Monitoring
 

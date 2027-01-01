@@ -25,3 +25,15 @@ class WebRelease(unittest.TestCase):
         with patch.object(ship, 'api', return_value={'sha': 'new'}):
             with self.assertRaises(SystemExit):
                 ship.publish('old')
+
+    @patch.object(ship, 'require_main')
+    @patch.object(ship, 'check_run', return_value='42')
+    @patch.object(ship, 'api')
+    def test_cloud_deployment_must_succeed(self, api, checks, current):
+        job = dict(name='deploy / Publish frontend', conclusion='skipped')
+        api.return_value = {'jobs': [job]}
+        with self.assertRaises(SystemExit):
+            ship.publish('sha')
+        job['conclusion'] = 'success'
+        ship.publish('sha')
+        api.assert_called_with('actions/runs/42/jobs')
