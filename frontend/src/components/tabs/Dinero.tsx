@@ -5,7 +5,7 @@ function money(amount: number, currency: string) { return new Intl.NumberFormat(
 function date(value: string) { const d = new Date(/Z$|[+-]\d\d:\d\d$/.test(value) ? value : `${value}Z`); return d.toLocaleDateString('es-PE', { day: 'numeric', month: 'short' }); }
 function payment(value: string | null) { return ({ yape: 'Yape', plin: 'Plin', quick_transfer: 'Yape / Plin', cash: 'Efectivo', debit_card: 'Débito', credit_card: 'Crédito' } as Record<string, string>)[value || ''] || 'Movimiento'; }
 export function Dinero() {
-  const [currency, setCurrency] = useState('PEN'); const [month,setMonth] = useState(() => new Date().toLocaleDateString('sv-SE',{timeZone:'America/Lima'}).slice(0,7));
+  const [currency, setCurrency] = useState('PEN'); const [month,setMonth] = useState(() => new Date().toLocaleDateString('sv-SE').slice(0,7));
   const [summary, setSummary] = useState<FinanceSummary | null>(null);
   const [pending, setPending] = useState<ExpenseEntry[]>([]); const [history, setHistory] = useState<ExpenseEntry[]>([]);
   const [ingestion,setIngestion] = useState<FinanceIngestionStatus | null>(null); const [error,setError] = useState(''); const [syncing,setSyncing] = useState(false);
@@ -20,7 +20,7 @@ export function Dinero() {
   const mail=ingestion?.connection; const count=ingestion?.stats.pending || 0;
   return <section className="finance-page">
     <header className="finance-heading"><h1>Dinero</h1><label>Mes<input type="month" value={month} onChange={event => setMonth(event.target.value)} /></label></header>
-    <div className="mail-connection"><div><strong>{mail?.provider === 'icloud' ? 'iCloud · BCP / Yape' : 'Correo bancario'}</strong><span>{mail?.configured ? mail.auto_sync ? `Automático · ${mail.sync_times?.join(' · ') || '4 veces al día'} (Lima)` : 'Sincronización manual' : 'Sin conexión en AWS'}</span>{mail?.last_sync_at && <small>Última sincronización: {date(mail.last_sync_at)} · {new Date(mail.last_sync_at).toLocaleTimeString('es-PE',{hour:'2-digit',minute:'2-digit'})}</small>}{mail?.last_error && <span role="alert">{mail.last_error}</span>}{!!mail?.last_result?.remaining && <small>{mail.last_result.remaining} mensajes por importar</small>}</div>{mail?.configured && <button disabled={syncing} onClick={() => void sync()}>{syncing ? 'Sincronizando…' : 'Sincronizar'}</button>}</div>
+    {mail?.configured && <div className="mail-connection"><div><strong>{mail.provider === 'icloud' ? 'iCloud · BCP / Yape' : 'Correo bancario'}</strong><span>{mail.auto_sync ? `Automático · ${mail.sync_times?.join(' · ') || '4 veces al día'} (Lima)` : 'Sincronización manual'}</span>{mail?.last_sync_at && <small>Última sincronización: {date(mail.last_sync_at)} · {new Date(mail.last_sync_at).toLocaleTimeString('es-PE',{hour:'2-digit',minute:'2-digit'})}</small>}{mail?.last_error && <span role="alert">{mail.last_error}</span>}{!!mail?.last_result?.remaining && <small>{mail.last_result.remaining} mensajes por importar</small>}</div><button disabled={syncing} onClick={() => void sync()}>{syncing ? 'Sincronizando…' : 'Sincronizar'}</button></div>}
     {error && <p role="alert">{error} <button onClick={() => void load()}>Reintentar</button></p>}
     {!summary ? <p role="status">Cargando…</p> : <>
       <div className="finance-overview"><article className="balance-display"><span>Registrado · {month}</span><strong>{money(summary.total,currency)}</strong></article><article className="review-display"><span>Por clasificar</span><strong>{count}</strong></article></div>

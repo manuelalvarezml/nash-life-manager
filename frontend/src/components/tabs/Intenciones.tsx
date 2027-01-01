@@ -29,7 +29,7 @@ export function Intenciones() {
         <label>Frecuencia<select name="recurrence" defaultValue={item.recurrence}><option value="unspecified">Sin especificar</option><option value="one_time">Una vez</option><option value="recurring">Recurrente</option></select></label>
         <label><input name="habit" type="checkbox" defaultChecked={Boolean(item.habit)} />Quiero formar un hábito</label><label><input name="urgency" type="checkbox" defaultChecked={item.urgency === 'explicit'} />Lo considero urgente</label><label>Momento preferido<input name="preferred_time" defaultValue={item.preferred_time || ''} /></label>
         <label>Fecha límite<input name="deadline" type="date" defaultValue={item.deadline || ''} /></label>
-        <label>Recordar desde (hora de Lima)<input name="reminder_at" type="datetime-local" defaultValue={item.reminder_at?.slice(0,16) || ''} /></label>
+        <label>Recordar desde (hora de tu agenda)<input name="reminder_at" type="datetime-local" defaultValue={item.reminder_at?.slice(0,16) || ''} /></label>
         <label>Duración (minutos; vacío = desconocida)<input name="duration_minutes" type="number" min="1" max="1440" defaultValue={item.duration_minutes || ''} /></label>
         <label>Meta vinculada (ID de Metas)<input name="goal_id" type="number" min="1" defaultValue={item.goal_id || ''} /></label>
         <label>Estado<select name="status" defaultValue={item.status}><option value="inbox">Por revisar</option><option value="active">Activo</option><option value="waiting">En espera</option><option value="snoozed">Pospuesto</option><option value="cancelled">Cancelado</option><option value="archived">Archivado</option></select></label>

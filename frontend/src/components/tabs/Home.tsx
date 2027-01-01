@@ -5,7 +5,9 @@ import { VoiceGlyph } from '../VoiceDock';
 import garden from '../../assets/nash-thought-garden.webp';
 import { ThemeSwitch } from '../ThemeSwitch';
 
-export function Home({ text, setText }: { text: string; setText: (value: string) => void }) {
+export function Home({ text, setText, tips, dismiss, profile }: {
+  text: string; setText: (value: string) => void; tips: boolean; dismiss: () => void; profile: () => void;
+}) {
   const live = useVoice();
   const microphone = useMicrophone();
   const capture = useCapture();
@@ -77,7 +79,12 @@ export function Home({ text, setText }: { text: string; setText: (value: string)
     <div className="diary-stage">
       <div className="diary-title">
         <span>{date}</span>
-        <h1>Dime cómo<br />se siente<br />estar aquí<br />hoy.</h1>
+        {tips && !writing && !talking && !noting ? <div className="first-note">
+          <h1>¿Qué tienes en mente?</h1>
+          <p>Prueba con «Mañana tengo que llamar al taller». Puedes anotarlo o hablarlo con Nash.</p>
+          <button onClick={profile}>Personalizar Nash</button>
+          <button onClick={dismiss}>Entendido</button>
+        </div> : <h1>Dime cómo<br />se siente<br />estar aquí<br />hoy.</h1>}
       </div>
       <div className="garden">
         <img src={garden} alt="" width="1080" height="1037" draggable="false" />

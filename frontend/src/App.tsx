@@ -35,7 +35,15 @@ const destinations = [
   ['Salud', 'SA'], ['Metas', 'MT'], ['Dinero', 'DN'], ['Ajustes', 'AJ'],
 ] as const;
 
-function Workspace({ owner, logout }: { owner: string; logout: () => Promise<void> }) {
+function Workspace({ owner, logout, canInvite, firstVisit }: {
+  owner: string; logout: () => Promise<void>; canInvite: boolean; firstVisit: boolean;
+}) {
+  const [exitFailed, setExitFailed] = useState(false);
+  const [showTips, setShowTips] = useState(firstVisit);
+  function profile() {
+    navigate('Memoria');
+    setSection(2);
+  }
   const [tabs, setTabs] = useState<typeof import('./WorkspaceTabs') | null>();
   // Load the other sections after sign-in without blocking the diary or requesting their data.
   useEffect(() => {
@@ -86,13 +94,24 @@ function Workspace({ owner, logout }: { owner: string; logout: () => Promise<voi
     </nav>
     <main>
       {!home && <div className="workspace-bar"><span>{page} ({String(destinations.findIndex(([name]) => name === page) + 1).padStart(2, '0')})</span><ThemeSwitch /></div>}
-      {page === 'Inicio' && <Home text={draft} setText={setDraft} />}
+      {page === 'Inicio' && <Home text={draft} setText={setDraft} tips={showTips} dismiss={() => setShowTips(false)} profile={profile} />}
       {!home && page !== 'Ajustes' && (tabs
         ? <tabs.WorkspaceTabs key={page} page={page} section={section} setSection={setSection} />
         : fallback)}
-      {page === 'Ajustes' && <section className="cloud-settings"><h1>Ajustes</h1><p>Voz: GPT-Live 1 · español e inglés.</p><p>Conversaciones: transcripción guardada, sin grabación de audio. Anotar conserva tus notas de voz.</p><p>Recordatorios disponibles al consultar Nash. La integración de tiempo y trabajo de Codex se añadirá después.</p><button onClick={() => void logout()}>Cerrar sesión</button><details onToggle={event => setDebug(event.currentTarget.open)}><summary>Diagnóstico</summary>{debug && (tabs ? <tabs.Dev /> : fallback)}</details></section>}
+      {page === 'Ajustes' && <section className="cloud-settings">
+        <h1>Ajustes</h1>
+        <p>Personaliza cómo te responde Nash y revisa tu zona horaria. Puedes dejar los demás datos en blanco.</p>
+        <button onClick={profile}>Editar Sobre mí</button>
+        <p>Al anotar se conserva la grabación. Al conversar se guarda la transcripción y se descarta el audio. Las notas pendientes pueden quedar en este dispositivo.</p>
+        <p>Nash procesa información con servicios de IA. Los recordatorios aparecen al consultar Nash, sin notificaciones al teléfono.</p>
+        <p><a href="/assets/privacidad-v2.html" target="_blank" rel="noreferrer">Privacidad</a> · <a href="/assets/condiciones-v2.html" target="_blank" rel="noreferrer">Condiciones</a></p>
+        <button onClick={() => void logout().catch(() => setExitFailed(true))}>Cerrar sesión</button>
+        {exitFailed && <p role="alert">No se pudo cerrar la sesión. Revisa tu conexión e inténtalo de nuevo.</p>}
+        {canInvite && (tabs ? <tabs.Invitations /> : fallback)}
+        {canInvite && <details onToggle={event => setDebug(event.currentTarget.open)}><summary>Diagnóstico</summary>{debug && (tabs ? <tabs.Dev /> : fallback)}</details>}
+      </section>}
     </main>
     <VoiceDock home={home} sectionReady={home || page === 'Ajustes' || !!tabs} />
   </div></VoiceRuntime></CaptureProvider>;
 }
-export default function App() { return <AuthGate>{(owner, logout) => <Workspace owner={owner} logout={logout} />}</AuthGate>; }
+export default function App() { return <AuthGate>{(owner, logout, canInvite, firstVisit) => <Workspace owner={owner} logout={logout} canInvite={canInvite} firstVisit={firstVisit} />}</AuthGate>; }
