@@ -260,6 +260,7 @@ export async function fetchSelfProfile(): Promise<{
   unfilled_fields: string[];
 }> {
   const res = await fetch(`${API_BASE}/profile/self`);
+  if (!res.ok) throw new Error('No se pudo cargar tu perfil.');
   return res.json();
 }
 
@@ -273,13 +274,16 @@ export async function updateSelfProfile(updates: Partial<SelfProfile>): Promise<
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(updates),
   });
-  return res.json();
+  const data = await res.json();
+  if (!res.ok || !data.ok || !data.profile) throw new Error(data.detail || 'No se guardaron los cambios.');
+  return data;
 }
 
 export async function fetchSelfProfileSections(): Promise<{
   sections: Record<string, string[]>;
 }> {
   const res = await fetch(`${API_BASE}/profile/self/sections`);
+  if (!res.ok) throw new Error('No se pudieron cargar las secciones.');
   return res.json();
 }
 

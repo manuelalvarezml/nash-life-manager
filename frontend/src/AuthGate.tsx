@@ -1,6 +1,7 @@
 import { ThemeSwitch } from './components/ThemeSwitch';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { jsonRequest } from './cloudFetch';
+import { bindAccount, jsonRequest } from './cloudFetch';
+import { Welcome } from './components/Welcome';
 import { NashMark } from './components/NashMark';
 import garden from './assets/nash-thought-garden.webp';
 
@@ -8,9 +9,10 @@ type Challenge = { challenge: 'SOFTWARE_TOKEN_MFA' | 'NEW_PASSWORD_REQUIRED' | '
 type AuthReply = { authenticated: true } | Challenge;
 type Pending = { destination: string; expires_in: number; resend_in: number; resend_for: number };
 type Options = { enabled: boolean; pending?: Pending };
-type Identity = { id: string };
+type Identity = { id: string; can_invite?: boolean; welcome?: boolean };
+const accountEvent = 'nash-account-event';
 
-async function identity(): Promise<string | null> {
+async function identity(): Promise<Identity | null> {
   let res = await fetch('/api/auth/me');
   if (res.status === 401) {
     const refreshed = await fetch('/api/auth/refresh', { method: 'POST' });
@@ -18,7 +20,9 @@ async function identity(): Promise<string | null> {
   }
   if (res.status === 401) return null;
   if (!res.ok) throw new Error('No se pudo abrir Nash.');
-  return ((await res.json()) as Identity).id;
+  const data: Identity = await res.json();
+  if (!data.id) throw new Error('No se pudo abrir la cuenta.');
+  return data;
 }
 
 const googleErrors: Record<string, string> = {
@@ -65,8 +69,10 @@ function useEmailCode() {
   };
 }
 
-export function AuthGate({ children }: { children: (owner: string, logout: () => Promise<void>) => ReactNode }) {
-  const [owner, setOwner] = useState<string | null>(null);
+export function AuthGate({ children }: { children: (owner: string, logout: () => Promise<void>, canInvite: boolean, firstVisit: boolean) => ReactNode }) {
+  const [account, setAccount] = useState<Identity | null>(null);
+  const [firstVisit, setFirstVisit] = useState(false);
+  const invitation = window.location.hash === '#invitacion';
   const [loading, setLoading] = useState(true);
   const [google, setGoogle] = useState(false);
   const { pending, showCode, expired, canResend, wait } = useEmailCode();
@@ -91,7 +97,7 @@ export function AuthGate({ children }: { children: (owner: string, logout: () =>
     async function open() {
       const id = await identity();
       if (!active) return;
-      if (id) { setOwner(id); return; }
+      if (id) { bindAccount(id.id); setAccount(id); return; }
       const options = await jsonRequest<Options>('/api/auth/google/options').catch(() => ({ enabled: false, pending: undefined }));
       if (!active) return;
       setGoogle(options.enabled);
@@ -104,11 +110,28 @@ export function AuthGate({ children }: { children: (owner: string, logout: () =>
     void open().catch(() => { if (active) setError('No se pudo conectar con Nash.'); })
       .finally(() => { if (active) setLoading(false); });
     const signedOut = () => {
-      reset(); setEmail(''); setOwner(null);
+      active = false;
+      setLoading(false);
+      window.dispatchEvent(new Event('nash-stop-voice'));
+      bindAccount(null);
+      reset(); setEmail(''); setAccount(null); setFirstVisit(false);
       void jsonRequest<Options>('/api/auth/google/options').then(value => setGoogle(value.enabled)).catch(() => setGoogle(false));
     };
+    const otherTab = (event: StorageEvent) => {
+      if (event.key === accountEvent) signedOut();
+    };
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) window.location.reload();
+    };
     window.addEventListener('nash-signed-out', signedOut);
-    return () => { active = false; window.removeEventListener('nash-signed-out', signedOut); };
+    window.addEventListener('storage', otherTab);
+    window.addEventListener('pageshow', restored);
+    return () => {
+      active = false;
+      window.removeEventListener('nash-signed-out', signedOut);
+      window.removeEventListener('storage', otherTab);
+      window.removeEventListener('pageshow', restored);
+    };
   }, [reset, showCode]);
   useEffect(() => { codeField.current?.focus(); }, [pending, challenge, loading]);
 
@@ -116,6 +139,7 @@ export function AuthGate({ children }: { children: (owner: string, logout: () =>
     window.dispatchEvent(new Event('nash-stop-voice'));
     await jsonRequest('/api/auth/logout', {});
     window.dispatchEvent(new Event('nash-signed-out'));
+    localStorage.setItem(accountEvent, crypto.randomUUID());
   }
 
   async function run(action: () => Promise<void>) {
@@ -159,6 +183,10 @@ export function AuthGate({ children }: { children: (owner: string, logout: () =>
   function submit(event: FormEvent) {
     event.preventDefault();
     if (!ready) return;
+    if (isNewPassword && (!/[a-z]/.test(code) || !/[A-Z]/.test(code) || !/[0-9]/.test(code) || !/[^a-zA-Z0-9\s]/.test(code))) {
+      setError('Incluye al menos una mayúscula, una minúscula, un número y un símbolo.');
+      return;
+    }
     void run(async () => {
       const answer = pending
         ? await jsonRequest<AuthReply>('/api/auth/google/verify', { code })
@@ -169,7 +197,9 @@ export function AuthGate({ children }: { children: (owner: string, logout: () =>
       if ('authenticated' in answer) {
         const id = await identity();
         if (!id) throw new Error('No se pudo abrir la sesión. Vuelve a entrar.');
-        reset(); setOwner(id);
+        localStorage.setItem(accountEvent, crypto.randomUUID());
+        if (invitation) history.replaceState(null, '', window.location.pathname + window.location.search);
+        reset(); setEmail(''); bindAccount(id.id); setAccount(id);
       } else {
         if (answer.challenge === 'MFA_SETUP') {
           const setup = await jsonRequest<{ secret: string; session: string }>('/api/auth/mfa/setup', { session: answer.session });
@@ -180,7 +210,29 @@ export function AuthGate({ children }: { children: (owner: string, logout: () =>
     });
   }
 
-  if (owner) return <div key={owner}>{children(owner, logout)}</div>;
+  if (account && invitation) return <main className="cloud-login">
+    <section className="login-panel">
+      <LoginMark />
+      <div className="login-form">
+        <h1>Ya hay una sesión abierta</h1>
+        <p>Para usar tu invitación, cierra primero la sesión de este navegador.</p>
+        <button type="button" disabled={busy} onClick={() => void run(logout)}>Cerrar sesión</button>
+        {error && <p role="alert">{error}</p>}
+        <a href="/">Volver a Nash</a>
+      </div>
+    </section>
+  </main>;
+  if (account?.welcome) return <main className="cloud-login welcome-page">
+    <ThemeSwitch />
+    <section className="login-panel">
+      <LoginMark />
+      <Welcome key={account.id} logout={logout} onReady={() => {
+        setAccount(prev => prev?.id === account.id ? { ...prev, welcome: false } : prev);
+        setFirstVisit(true);
+      }} />
+    </section>
+  </main>;
+  if (account) return <div key={account.id}>{children(account.id, logout, Boolean(account.can_invite), firstVisit)}</div>;
   if (loading) return <main className="cloud-login opening">
     <div className="opening-garden" role="status">
       <span className="sr-only">Cargando Nash</span>
@@ -191,7 +243,7 @@ export function AuthGate({ children }: { children: (owner: string, logout: () =>
     </div>
   </main>;
   const title = pending ? 'Revisa tu correo' : isNewPassword ? 'Nueva contraseña'
-    : secret ? 'Configura tu acceso' : challenge ? 'Verifica tu acceso' : 'Inicia sesión';
+    : secret ? 'Configura tu acceso' : challenge ? 'Verifica tu acceso' : invitation ? 'Tu invitación' : 'Inicia sesión';
   return <main className="cloud-login">
     <ThemeSwitch />
     <section className="login-panel">
@@ -199,10 +251,12 @@ export function AuthGate({ children }: { children: (owner: string, logout: () =>
       <form className="login-form" onSubmit={submit} aria-busy={busy}>
         <h1>{title}</h1>
         {!verifying ? <>
-          {google && <>
+          {invitation && <p>Entra con el correo y la contraseña temporal de tu invitación. Después elige una contraseña y configura tu aplicación de autenticación.</p>}
+          {google && !invitation && <>
             <button type="button" className="login-google" disabled={busy} onClick={startGoogle}><GoogleIcon />Continuar con Google</button>
             <div className="login-divider">o</div>
           </>}
+          {!invitation && <p>Si recibiste una invitación, usa tu correo y la contraseña temporal.</p>}
           <label>Correo<input name="email" type="email" autoComplete="username" autoCapitalize="none" required value={email} onChange={e => setEmail(e.target.value)} /></label>
           <div className="login-password"><label htmlFor="login-password">Contraseña</label><span>
             <input id="login-password" name="password" type={showPassword ? 'text' : 'password'} autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} />
@@ -235,13 +289,14 @@ export function AuthGate({ children }: { children: (owner: string, logout: () =>
           {busy ? 'Conectando…' : isNewPassword ? 'Continuar' : verifying ? 'Verificar código' : 'Entrar'}
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M3 12h17m-7-7 7 7-7 7" /></svg>
         </button>
+        {!verifying && invitation && <a className="login-link" href="/">Volver al inicio de sesión</a>}
         {canResend && <button type="button" className="login-link" disabled={busy || wait > 0} onClick={resend}>
           {wait > 0 ? `Reenviar código en ${wait} s` : 'Reenviar código'}
         </button>}
         {verifying && <button type="button" className="login-link" disabled={busy} onClick={back}>Volver</button>}
         {!verifying && <nav className="login-info" aria-label="Información de Nash">
-          <a href="/assets/privacidad-v1.html">Privacidad</a>
-          <a href="/assets/condiciones-v1.html">Condiciones</a>
+          <a href="/assets/privacidad-v2.html">Privacidad</a>
+          <a href="/assets/condiciones-v2.html">Condiciones</a>
         </nav>}
       </form>
     </section>

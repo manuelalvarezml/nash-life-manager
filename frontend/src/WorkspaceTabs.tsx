@@ -12,6 +12,7 @@ import { Actividad } from './components/tabs/Actividad';
 import { Intenciones } from './components/tabs/Intenciones';
 import { Tendencias } from './components/tabs/Tendencias';
 
+export { Invitations } from './components/Invitations';
 export { Dev } from './components/tabs/Dev';
 
 type Props = { page: string; section: number; setSection: (value: number) => void };
