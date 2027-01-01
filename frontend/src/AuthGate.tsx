@@ -181,57 +181,65 @@ export function AuthGate({ children }: { children: (owner: string, logout: () =>
   }
 
   if (owner) return <div key={owner}>{children(owner, logout)}</div>;
+  if (loading) return <main className="cloud-login opening">
+    <div className="opening-garden" role="status">
+      <span className="sr-only">Cargando Nash</span>
+      <div aria-hidden="true">
+        <LoginMark />
+        <div className="opening-seeds"><i /><i /><i /></div>
+      </div>
+    </div>
+  </main>;
   const title = pending ? 'Revisa tu correo' : isNewPassword ? 'Nueva contraseña'
     : secret ? 'Configura tu acceso' : challenge ? 'Verifica tu acceso' : 'Inicia sesión';
   return <main className="cloud-login">
     <ThemeSwitch />
     <section className="login-panel">
       <LoginMark />
-      {loading ? <p className="login-form" role="status">Abriendo Nash…</p> :
-        <form className="login-form" onSubmit={submit} aria-busy={busy}>
-          <h1>{title}</h1>
-          {!verifying ? <>
-            {google && <>
-              <button type="button" className="login-google" disabled={busy} onClick={startGoogle}><GoogleIcon />Continuar con Google</button>
-              <div className="login-divider">o</div>
-            </>}
-            <label>Correo<input name="email" type="email" autoComplete="username" autoCapitalize="none" required value={email} onChange={e => setEmail(e.target.value)} /></label>
-            <div className="login-password"><label htmlFor="login-password">Contraseña</label><span>
-              <input id="login-password" name="password" type={showPassword ? 'text' : 'password'} autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} />
-              <button type="button" aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'} onClick={() => setShowPassword(!showPassword)}>
-                <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
-                  <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" />
-                  {showPassword && <path d="M3 3l18 18" />}
-                </svg>
-              </button>
-            </span></div>
-          </> : <>
-            {pending ? <p role="status">{resends ? 'Enviamos un nuevo código a ' : 'Enviamos un código a '}<strong>{pending.destination}</strong>.{!expired && ' Vence en 5 minutos.'}</p>
-              : isNewPassword ? <p>Usa al menos 12 caracteres con mayúsculas, minúsculas, un número y un símbolo.</p>
-              : secret ? <><p>Añade esta clave a tu aplicación de autenticación y escribe el código que genere.</p><code className="mfa-secret">{secret}</code></>
-              : <p>Escribe el código de tu aplicación de autenticación.</p>}
-            <label>{isNewPassword ? 'Nueva contraseña' : 'Código de 6 dígitos'}
-              <input key={title} ref={codeField} className={isNewPassword ? '' : 'login-code'} name={isNewPassword ? 'new-password' : 'code'}
-                autoComplete={isNewPassword ? 'new-password' : 'one-time-code'} type={isNewPassword ? 'password' : 'text'}
-                disabled={expired} inputMode={isNewPassword ? undefined : 'numeric'} required minLength={isNewPassword ? 12 : 6}
-                pattern={isNewPassword ? undefined : '[0-9]{6}'} value={code}
-                onChange={e => {
-                  setError('');
-                  setCode(isNewPassword ? e.target.value : e.target.value.replace(/\D/g, '').slice(0, 6));
-                }} />
-            </label>
+      <form className="login-form" onSubmit={submit} aria-busy={busy}>
+        <h1>{title}</h1>
+        {!verifying ? <>
+          {google && <>
+            <button type="button" className="login-google" disabled={busy} onClick={startGoogle}><GoogleIcon />Continuar con Google</button>
+            <div className="login-divider">o</div>
           </>}
-          {expired && <p role="status">{canResend ? 'El código venció. Pide otro para continuar.' : 'El código venció. Vuelve a entrar con Google.'}</p>}
-          {error && <p role="alert">{error}</p>}
-          <button type="submit" disabled={busy || !ready}>
-            {busy ? 'Conectando…' : isNewPassword ? 'Continuar' : verifying ? 'Verificar código' : 'Entrar'}
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M3 12h17m-7-7 7 7-7 7" /></svg>
-          </button>
-          {canResend && <button type="button" className="login-link" disabled={busy || wait > 0} onClick={resend}>
-            {wait > 0 ? `Reenviar código en ${wait} s` : 'Reenviar código'}
-          </button>}
-          {verifying && <button type="button" className="login-link" disabled={busy} onClick={back}>Volver</button>}
-        </form>}
+          <label>Correo<input name="email" type="email" autoComplete="username" autoCapitalize="none" required value={email} onChange={e => setEmail(e.target.value)} /></label>
+          <div className="login-password"><label htmlFor="login-password">Contraseña</label><span>
+            <input id="login-password" name="password" type={showPassword ? 'text' : 'password'} autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} />
+            <button type="button" aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'} onClick={() => setShowPassword(!showPassword)}>
+              <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" />
+                {showPassword && <path d="M3 3l18 18" />}
+              </svg>
+            </button>
+          </span></div>
+        </> : <>
+          {pending ? <p role="status">{resends ? 'Enviamos un nuevo código a ' : 'Enviamos un código a '}<strong>{pending.destination}</strong>.{!expired && ' Vence en 5 minutos.'}</p>
+            : isNewPassword ? <p>Usa al menos 12 caracteres con mayúsculas, minúsculas, un número y un símbolo.</p>
+            : secret ? <><p>Añade esta clave a tu aplicación de autenticación y escribe el código que genere.</p><code className="mfa-secret">{secret}</code></>
+            : <p>Escribe el código de tu aplicación de autenticación.</p>}
+          <label>{isNewPassword ? 'Nueva contraseña' : 'Código de 6 dígitos'}
+            <input key={title} ref={codeField} className={isNewPassword ? '' : 'login-code'} name={isNewPassword ? 'new-password' : 'code'}
+              autoComplete={isNewPassword ? 'new-password' : 'one-time-code'} type={isNewPassword ? 'password' : 'text'}
+              disabled={expired} inputMode={isNewPassword ? undefined : 'numeric'} required minLength={isNewPassword ? 12 : 6}
+              pattern={isNewPassword ? undefined : '[0-9]{6}'} value={code}
+              onChange={e => {
+                setError('');
+                setCode(isNewPassword ? e.target.value : e.target.value.replace(/\D/g, '').slice(0, 6));
+              }} />
+          </label>
+        </>}
+        {expired && <p role="status">{canResend ? 'El código venció. Pide otro para continuar.' : 'El código venció. Vuelve a entrar con Google.'}</p>}
+        {error && <p role="alert">{error}</p>}
+        <button type="submit" disabled={busy || !ready}>
+          {busy ? 'Conectando…' : isNewPassword ? 'Continuar' : verifying ? 'Verificar código' : 'Entrar'}
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M3 12h17m-7-7 7 7-7 7" /></svg>
+        </button>
+        {canResend && <button type="button" className="login-link" disabled={busy || wait > 0} onClick={resend}>
+          {wait > 0 ? `Reenviar código en ${wait} s` : 'Reenviar código'}
+        </button>}
+        {verifying && <button type="button" className="login-link" disabled={busy} onClick={back}>Volver</button>}
+      </form>
     </section>
   </main>;
 }

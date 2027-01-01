@@ -252,3 +252,26 @@ button:focus-visible, a:focus-visible, summary:focus-visible, input:focus-visibl
 
 .dock-drafts > div { flex-wrap: wrap; }
 @media(max-width:760px) { .mail-connection { flex-wrap: wrap; } .mail-connection > div { min-width: 0; } }
+
+/* Reuse the garden and dotted wordmark while the session resolves. */
+.cloud-login.opening { padding: 0; overflow: clip; }
+.opening-garden { width: clamp(210px, 39vmin, 390px); }
+.opening-garden .login-brand { height: auto; }
+.opening-garden .login-brand img { width: 100%; height: auto; max-height: none; }
+.opening-garden .login-brand .nash-mark { width: 24%; left: 53%; }
+.opening-garden .login-brand::before { inset: -18%; animation: garden-halo 3s ease-in-out infinite alternate; }
+.opening-seeds { display: flex; justify-content: center; align-items: center; gap: 9px; margin-top: 22px; }
+.opening-seeds i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--nash-wine);
+  animation: garden-seed 1.8s ease-in-out infinite;
+}
+.opening-seeds i:nth-child(2) { background: #94bc36; animation-delay: .15s; }
+.opening-seeds i:last-child { background: #b396d6; animation-delay: .3s; }
+@keyframes garden-seed {
+  0%, 60%, 100% { transform: translateY(0); opacity: .55; }
+  30% { transform: translateY(-6px); opacity: 1; }
+}
+@keyframes garden-halo { from { opacity: .35; } to { opacity: 1; } }

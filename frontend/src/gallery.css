@@ -118,7 +118,9 @@
   border-radius: 99px;
   letter-spacing: -.045em;
 }
-.diary-bar button[aria-haspopup]:hover:not(:disabled), .diary-composer button:last-child { background: var(--gallery-lime); color: #262721; }
+.diary-bar .write-toggle span { transition: transform .22s; }
+.diary-bar .write-toggle[aria-expanded=true] { background: var(--nash-lilac-soft); }
+.diary-bar .write-toggle[aria-expanded=true] span { transform: rotate(45deg); }
 .diary-stage {
   display: grid;
   align-items: center;
@@ -209,19 +211,70 @@
 .garden-controls .voice-glyph i:nth-child(2n) { height: 17px; }
 .garden-controls .voice-glyph i:nth-child(3) { height: 24px; }
 
+/* A third grid row keeps the editor clear of both voice controls. */
+.cloud-home:has(.diary-composer) { grid-template-rows: auto 1fr auto; }
+.cloud-home:has(.diary-composer) .diary-stage { padding-block: 8px; }
 .diary-composer {
-  margin: auto;
-  padding: 24px;
-  width: min(520px, 94vw);
-  background: var(--nash-surface);
-  color: var(--nash-text);
-  border-radius: 26px;
-  box-shadow: 0 18px 70px #17171927;
+  width: 100%;
+  max-width: 1536px;
+  margin-inline: auto;
+  scroll-margin-block: 10px;
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr) auto;
+  align-items: end;
+  gap: 4px;
+  padding: 7px;
+  border: 1px solid var(--nash-border);
+  border-radius: 32px;
+  background: color-mix(in srgb, var(--nash-surface) 78%, transparent);
+  box-shadow: 0 9px 28px #24193212;
+  animation: nash-write-in .24s ease-out;
 }
-.diary-composer::backdrop { background: #2525214d; backdrop-filter: blur(8px); }
-.diary-composer form > div { display: flex; justify-content: flex-end; gap: 12px; }
-.diary-composer button { border-radius: 99px; }
-.cloud-shell .diary-composer textarea { resize: vertical; border-radius: 12px; }
+.diary-composer:focus-within { border-color: color-mix(in srgb, var(--nash-wine) 62%, transparent); }
+.cloud-shell .diary-composer textarea {
+  field-sizing: content;
+  width: 100%;
+  min-height: 46px;
+  max-height: min(10lh, 28dvh);
+  resize: none;
+  border: 0;
+  background: transparent;
+  line-height: 26px;
+  padding: 10px 4px;
+  border-radius: 0;
+  letter-spacing: -.035em;
+  outline: none;
+}
+.diary-composer textarea::placeholder { color: var(--nash-text-muted); }
+.cloud-shell .diary-composer button {
+  border: 0;
+  border-radius: 99px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  width: 46px;
+  gap: 12px;
+}
+.cloud-shell .diary-composer button[type=submit] {
+  width: auto;
+  padding-inline: 20px 14px;
+  background: var(--gallery-lime);
+  color: #262721;
+}
+.cloud-shell .diary-composer button[type=submit]:disabled {
+  opacity: 1;
+  color: var(--nash-text-muted);
+  background: var(--pill);
+}
+.diary-composer [role=alert] { grid-column: 1 / -1; color: var(--nash-error); padding: 0 16px 8px; }
+@keyframes nash-write-in { from { opacity: 0; transform: translateY(8px); } }
+@media (max-width: 620px) {
+  .diary-composer { gap: 0; padding: 5px; }
+  .diary-composer button span { display: none; }
+  .cloud-shell .diary-composer button[type=submit] { width: 46px; padding: 0; }
+  .cloud-home:has(.diary-composer) .garden { width: min(108%, 39svh); }
+}
 
 /* Keep feedback, drafts and transcripts available beside the rail. */
 .cloud-shell .voice-dock {
@@ -330,4 +383,9 @@
   .cloud-home { padding-block: 8px; }
   .diary-bar > span, .diary-bar button { min-height: 40px; }
   .garden { width: min(100%, 74svh); }
+}
+
+@media (max-height: 640px) and (orientation: landscape) {
+  .cloud-home:has(.diary-composer) .garden { width: min(100%, max(180px, 100svh - 158px)); }
+  .cloud-home:has(.diary-composer) .diary-title h1 { font-size: clamp(32px, 9svh, 48px); }
 }
