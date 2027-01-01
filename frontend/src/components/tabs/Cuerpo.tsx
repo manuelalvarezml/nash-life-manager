@@ -2,1611 +2,605 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   createExerciseEquipment,
   createExerciseMeasurement,
-  createNutritionEntry,
-  createWorkoutSession,
+  createExerciseMeasurementFromAudio,
+  createWorkoutSessionFromAudio,
   deleteExerciseEquipment,
   fetchExerciseDashboard,
-  fetchNutritionEntries,
-  fetchNutritionProfile,
-  generateWorkoutPlan,
+  generateWorkoutPlanFromAudio,
   updateExerciseProfile,
   type ExerciseDashboard,
-  type ExerciseLogEntry,
+  type ExerciseSetLog,
   type ExerciseProfile,
-  type FoodEntry,
-  type NutritionDailyTotals,
-  type NutritionProfile,
   type WorkoutPlan,
-  type WorkoutPlanExercise,
+  type WorkoutSession,
   type WorkoutPlanSession,
 } from '../../api';
+import { useCaptureTarget, useDataRefresh, useCapture } from '../../hooks/captureContext';
+import { captureRoutes, noteRoute } from '../../lib/captureRoutes';
 import { ModuleDiscovery } from '../ModuleDiscovery';
 
-type DiscoveryMode = 'nutrition' | 'exercise' | null;
 
-type EditableSet = {
-  reps: string;
-  weight_kg: string;
-  rir: string;
-  rpe: string;
-  reached_failure: boolean;
-  completed: boolean;
-};
+type BodySection = 'log' | 'today' | 'base' | 'equipment' | 'progress' | 'history';
 
-type EditableExerciseLog = {
-  exercise_name: string;
-  movement_pattern: string;
-  equipment_context: string;
-  location: 'home' | 'gym';
-  notes: string;
-  rep_range: string;
-  sets: EditableSet[];
-};
-
-const MEAL_LABELS: Record<'breakfast' | 'lunch' | 'dinner' | 'snack', string> = {
-  breakfast: 'Desayuno',
-  lunch: 'Almuerzo',
-  dinner: 'Cena',
-  snack: 'Snack',
-};
-
-const EQUIPMENT_CATEGORIES = [
-  { value: 'dumbbells', label: 'Mancuernas' },
-  { value: 'bands', label: 'Bandas' },
-  { value: 'bench', label: 'Banca' },
-  { value: 'barbell', label: 'Barra' },
-  { value: 'rack', label: 'Rack/Jaula' },
-  { value: 'smith', label: 'Smith machine' },
-  { value: 'cable', label: 'Polea/Cable' },
-  { value: 'machine_press', label: 'Maquina press' },
-  { value: 'machine_pull', label: 'Maquina remo/pulldown' },
-  { value: 'machine_lower', label: 'Maquina de piernas' },
-  { value: 'pullup_bar', label: 'Barra de dominadas' },
-  { value: 'kettlebell', label: 'Kettlebell' },
-  { value: 'other', label: 'Otro' },
+const BODY_SECTIONS: Array<{ id: BodySection; index: string; label: string; description: string }> = [
+  { id: 'log', index: '01', label: 'Registro', description: 'Lo que hiciste' },
+  { id: 'today', index: '02', label: 'Hoy', description: 'Tu plan por voz' },
+  { id: 'base', index: '03', label: 'Base', description: 'Ajustes' },
+  { id: 'equipment', index: '04', label: 'Equipo', description: 'Disponible' },
+  { id: 'progress', index: '05', label: 'Progreso', description: 'Medidas y PRs' },
+  { id: 'history', index: '06', label: 'Historial', description: 'Sesiones' },
 ];
 
-function formatDateTime(ts: string): string {
-  const d = new Date(ts.endsWith('Z') ? ts : `${ts}Z`);
-  return d.toLocaleString('es-MX', {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+const EQUIPMENT_CATEGORIES = [
+  { value: 'dumbbells', label: 'Dumbbells' },
+  { value: 'bands', label: 'Bands' },
+  { value: 'bench', label: 'Bench' },
+  { value: 'barbell', label: 'Barbell' },
+  { value: 'rack', label: 'Rack' },
+  { value: 'smith', label: 'Smith machine' },
+  { value: 'cable', label: 'Cable' },
+  { value: 'machine_press', label: 'Press machine' },
+  { value: 'machine_pull', label: 'Pull machine' },
+  { value: 'machine_lower', label: 'Leg machine' },
+  { value: 'pullup_bar', label: 'Pull-up bar' },
+  { value: 'kettlebell', label: 'Kettlebell' },
+  { value: 'other', label: 'Other' },
+];
+
+const WEEK_DAYS = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo'];
+
+const MEASUREMENTS = [
+  { key: 'weight_kg', label: 'Peso', unit: 'kg' },
+  { key: 'waist_cm', label: 'Cintura', unit: 'cm' },
+  { key: 'hip_cm', label: 'Cadera', unit: 'cm' },
+  { key: 'chest_cm', label: 'Pecho', unit: 'cm' },
+  { key: 'arm_relaxed_cm', label: 'Brazo', unit: 'cm' },
+  { key: 'arm_flexed_cm', label: 'Brazo flex', unit: 'cm' },
+  { key: 'thigh_cm', label: 'Muslo', unit: 'cm' },
+  { key: 'calf_cm', label: 'Pantorrilla', unit: 'cm' },
+] as const;
+
+type MeasurementKey = (typeof MEASUREMENTS)[number]['key'];
+type MeasurementInputs = Record<MeasurementKey, string>;
+
+const EMPTY_MEASUREMENTS: MeasurementInputs = {
+  weight_kg: '',
+  waist_cm: '',
+  hip_cm: '',
+  chest_cm: '',
+  arm_relaxed_cm: '',
+  arm_flexed_cm: '',
+  thigh_cm: '',
+  calf_cm: '',
+};
+
+function parseNumber(value: string): number | null {
+  if (!value.trim()) return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function localDateKey(date = new Date()): string {
+  return [
+    date.getFullYear(),
+    String(date.getMonth() + 1).padStart(2, '0'),
+    String(date.getDate()).padStart(2, '0'),
+  ].join('-');
 }
 
 function formatDate(dateStr: string): string {
-  const d = new Date(`${dateStr}T12:00:00`);
-  return d.toLocaleDateString('es-MX', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
+  return new Date(`${dateStr}T12:00:00`).toLocaleDateString('es-PE', {
+    day: 'numeric', month: 'short', year: 'numeric',
   });
 }
 
+function formatDateTime(timestamp: string): string {
+  const date = new Date(timestamp.endsWith('Z') ? timestamp : `${timestamp}Z`);
+  return date.toLocaleDateString('es-PE', { day: 'numeric', month: 'short' });
+}
+
 function parseJsonList(raw: string | null | undefined): string[] {
-  if (!raw) {
-    return [];
-  }
+  if (!raw) return [];
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) {
-      return [];
-    }
-    return parsed
-      .map((item) => (typeof item === 'string' ? item.trim() : String(item)))
-      .filter((item) => item.length > 0);
+    return Array.isArray(parsed) ? parsed.map(String) : [];
   } catch {
     return [];
   }
 }
 
-function listToCsv(items: string[]): string {
-  return items.join(', ');
-}
 
-function csvToJson(raw: string): string {
-  const values = raw
-    .split(',')
-    .map((item) => item.trim())
-    .filter((item) => item.length > 0);
-  return JSON.stringify(values);
-}
-
-function parseNumber(value: string): number | null {
-  if (!value.trim()) {
-    return null;
+function setLabel(set: ExerciseSetLog): string {
+  const parts: string[] = [];
+  if (set.reps != null) parts.push(`${set.reps} reps`);
+  if (set.weight_value != null) {
+    parts.push(`${set.weight_value}${set.weight_unit ? ` ${set.weight_unit}` : ' (unidad no indicada)'}`);
+  } else if (set.weight_kg != null) {
+    parts.push(set.weight_kg === 0 ? 'Sin carga externa' : `${set.weight_kg} kg`);
   }
-  const parsed = Number(value);
-  return Number.isNaN(parsed) ? null : parsed;
+  if (set.duration_sec != null) parts.push(`${set.duration_sec} s`);
+  if (set.rir != null) parts.push(`${set.rir} reps en reserva`);
+  if (set.rpe != null) parts.push(`Esfuerzo ${set.rpe}/10`);
+  if (set.reached_failure) parts.push('Al fallo');
+  if (set.notes) parts.push(set.notes);
+  return parts.join(' · ') || 'Sin más detalles';
 }
 
-function hasInvalidNumberInput(value: string): boolean {
-  return value.trim().length > 0 && parseNumber(value) == null;
+function WorkoutEntry({ session }: { session: WorkoutSession }) {
+  const location = session.actual_location || session.planned_location;
+  const meta = [
+    location === 'gym' ? 'Gym' : location === 'home' ? 'Casa' : null,
+    session.duration_min != null ? `${session.duration_min} min` : null,
+    session.started_at ? new Date(session.started_at).toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' }) : null,
+  ].filter(Boolean).join(' · ');
+  return (
+    <article className="nash-workout-entry">
+      <header>
+        <time dateTime={session.date}>{formatDate(session.date)}</time>
+        {meta && <span>{meta}</span>}
+      </header>
+      <div className="nash-workout-entry-exercises">
+        {!session.exercise_logs.length && <h3>{session.template_name || 'Entrenamiento registrado'}</h3>}
+        {session.exercise_logs.map((exercise, index) => {
+          const groups: Array<{ label: string; count: number }> = [];
+          exercise.sets.forEach((set) => {
+            const label = setLabel(set);
+            const previous = groups[groups.length - 1];
+            if (previous?.label === label) previous.count += 1;
+            else groups.push({ label, count: 1 });
+          });
+          return (
+            <div key={exercise.id || `${exercise.exercise_name}-${index}`}>
+              <h3>{exercise.exercise_name}</h3>
+              {exercise.equipment_context && <p>{exercise.equipment_context}</p>}
+              <p className="nash-workout-entry-meta">
+                {exercise.set_count != null ? `${exercise.set_count} series` : exercise.sets.length ? `${exercise.sets.length} series` : 'Series no indicadas'}
+                {exercise.duration_min != null && ` · ${exercise.duration_min} min`}
+              </p>
+              {groups.map((group, groupIndex) => <p key={groupIndex}>{group.count > 1 ? `${group.count} × ` : ''}{group.label}</p>)}
+              {exercise.notes && <p>{exercise.notes}</p>}
+            </div>
+          );
+        })}
+      </div>
+      {(session.transcript || session.notes) && (
+        <details className="nash-workout-transcript">
+          <summary>Lo que contaste</summary>
+          <p>{session.transcript || session.notes}</p>
+        </details>
+      )}
+    </article>
+  );
 }
 
-function rirSuggestion(label: string): string {
-  if (label.includes('0-2')) {
-    return '1';
-  }
-  if (label.includes('1-3')) {
-    return '2';
-  }
-  return '';
+function PlanPreview({ session }: { session: WorkoutPlanSession }) {
+  return (
+    <div className="nash-plan-preview">
+      <div className="nash-session-switcher">
+        <div>
+          <span>{session.location === 'gym' ? 'Gym' : 'Casa'} · {session.estimated_duration_min} min estimados</span>
+          <h2>{session.name}</h2>
+        </div>
+      </div>
+      <details className="nash-compact-details">
+        <summary>Calentamiento · {session.warmup.length} pasos</summary>
+        {session.warmup.map((item) => <p key={item}>{item}</p>)}
+      </details>
+      <div className="nash-exercise-card-list">
+        {session.exercises.map((exercise, index) => (
+          <article className="nash-exercise-card" key={`${exercise.catalog_id || exercise.name}-${index}`}>
+            <header>
+              <span className="nash-exercise-number">{String(index + 1).padStart(2, '0')}</span>
+              <div><h3>{exercise.name}</h3><p>{exercise.why_for_user}</p></div>
+              <div className="nash-exercise-target">
+                <strong>{exercise.sets} × {exercise.rep_range}</strong>
+                <span>{exercise.rest_sec} s de descanso</span>
+              </div>
+            </header>
+            <details className="nash-exercise-details">
+              <summary>Técnica</summary>
+              <p>{exercise.description || exercise.coaching}</p>
+              {exercise.common_mistakes && <p><strong>Evita:</strong> {exercise.common_mistakes}</p>}
+              <p>{exercise.progression_tip}</p><p>{exercise.failure_guidance}</p>
+            </details>
+          </article>
+        ))}
+      </div>
+    </div>
+  );
 }
 
-function buildEditableLogsFromPlan(session: WorkoutPlanSession): EditableExerciseLog[] {
-  return session.exercises.map((exercise) => ({
-    exercise_name: exercise.name,
-    movement_pattern: exercise.movement_pattern,
-    equipment_context: exercise.equipment_context,
-    location: session.location,
-    notes: '',
-    rep_range: exercise.rep_range,
-    sets: Array.from({ length: exercise.sets }, () => ({
-      reps: '',
-      weight_kg: '',
-      rir: rirSuggestion(exercise.rir_target),
-      rpe: '',
-      reached_failure: false,
-      completed: false,
-    })),
-  }));
-}
-
-function summarizeSetHistory(exercise: WorkoutPlanExercise): string {
-  const bestSet = exercise.last_performance?.best_set;
-  if (!bestSet) {
-    return 'Sin referencia previa';
-  }
-  if (!bestSet.weight_kg) {
-    return `${bestSet.reps} reps`;
-  }
-  return `${bestSet.weight_kg} kg x ${bestSet.reps}`;
+function choiceClass(active: boolean): string {
+  return `nash-choice ${active ? 'is-active' : ''}`;
 }
 
 export function Cuerpo() {
+  const [dashboard, setDashboard] = useState<ExerciseDashboard | null>(null);
+  const [profile, setProfile] = useState<ExerciseProfile | null>(null);
+  const [workoutPlan, setWorkoutPlan] = useState<WorkoutPlan | null>(null);
+  const [activeSection, setActiveSection] = useState<BodySection>('log');
+  const [showDiscovery, setShowDiscovery] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [savingFood, setSavingFood] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [fitnessLevel, setFitnessLevel] = useState<'beginner' | 'intermediate' | 'advanced'>('beginner');
+  const [primaryGoal, setPrimaryGoal] = useState<'muscle_gain' | 'strength' | 'recomposition' | 'general_fitness'>('muscle_gain');
+  const [daysPerWeek, setDaysPerWeek] = useState(3);
+  const [minimumMinutes, setMinimumMinutes] = useState(12);
+  const [optimalMinutes, setOptimalMinutes] = useState(45);
+  const [heightCm, setHeightCm] = useState('180');
+  const [preferredLocation, setPreferredLocation] = useState<'home' | 'gym' | 'either'>('either');
+  const [hasGym, setHasGym] = useState(false);
+  const [scheduleDays, setScheduleDays] = useState<string[]>([]);
   const [savingProfile, setSavingProfile] = useState(false);
-  const [savingEquipment, setSavingEquipment] = useState(false);
-  const [savingMeasurement, setSavingMeasurement] = useState(false);
-  const [savingSession, setSavingSession] = useState(false);
-  const [generatingPlan, setGeneratingPlan] = useState(false);
-
-  const [nutritionProfile, setNutritionProfile] = useState<NutritionProfile | null>(null);
-  const [nutritionTotals, setNutritionTotals] = useState<NutritionDailyTotals>({
-    protein: 0,
-    carbs: 0,
-    fat: 0,
-    calories: 0,
-  });
-  const [foodEntries, setFoodEntries] = useState<FoodEntry[]>([]);
-
-  const [dashboard, setDashboard] = useState<ExerciseDashboard | null>(null);
-  const [exerciseProfile, setExerciseProfile] = useState<ExerciseProfile | null>(null);
-  const [workoutPlan, setWorkoutPlan] = useState<WorkoutPlan | null>(null);
-  const [activePlanMode, setActivePlanMode] = useState<'primary' | 'fallback'>('primary');
-
-  const [discoveryMode, setDiscoveryMode] = useState<DiscoveryMode>(null);
-
-  const [foodDescription, setFoodDescription] = useState('');
-  const [foodMealType, setFoodMealType] = useState<'breakfast' | 'lunch' | 'dinner' | 'snack'>('snack');
-  const [foodProtein, setFoodProtein] = useState('');
-  const [foodCarbs, setFoodCarbs] = useState('');
-  const [foodFat, setFoodFat] = useState('');
-  const [foodCalories, setFoodCalories] = useState('');
-  const [foodNotes, setFoodNotes] = useState('');
-  const [foodError, setFoodError] = useState<string | null>(null);
-
-  const [profileFitnessLevel, setProfileFitnessLevel] = useState<'beginner' | 'intermediate' | 'advanced'>('beginner');
-  const [profilePrimaryGoal, setProfilePrimaryGoal] = useState<'muscle_gain' | 'strength' | 'recomposition' | 'general_fitness'>('muscle_gain');
-  const [profileDays, setProfileDays] = useState('3');
-  const [profileMinimumMin, setProfileMinimumMin] = useState('12');
-  const [profileOptimalMin, setProfileOptimalMin] = useState('45');
-  const [profileHeightCm, setProfileHeightCm] = useState('');
-  const [profilePreferredLocation, setProfilePreferredLocation] = useState<'home' | 'gym' | 'either'>('either');
-  const [profileHasGym, setProfileHasGym] = useState(false);
-  const [profileGymStartDate, setProfileGymStartDate] = useState('');
-  const [profileScheduleDays, setProfileScheduleDays] = useState('');
-  const [profileBarriers, setProfileBarriers] = useState('');
-  const [profileEnjoyment, setProfileEnjoyment] = useState('');
-  const [profileNotes, setProfileNotes] = useState('');
-  const [profileTrainingHistory, setProfileTrainingHistory] = useState('');
-  const [profileError, setProfileError] = useState<string | null>(null);
 
   const [equipmentLocation, setEquipmentLocation] = useState<'home' | 'gym'>('home');
   const [equipmentCategory, setEquipmentCategory] = useState('dumbbells');
-  const [equipmentLabel, setEquipmentLabel] = useState('');
   const [equipmentMaxLoad, setEquipmentMaxLoad] = useState('');
   const [equipmentQuantity, setEquipmentQuantity] = useState('1');
-  const [equipmentNotes, setEquipmentNotes] = useState('');
-  const [equipmentError, setEquipmentError] = useState<string | null>(null);
+  const [savingEquipment, setSavingEquipment] = useState(false);
 
-  const [measurementTakenOn, setMeasurementTakenOn] = useState(new Date().toISOString().slice(0, 10));
-  const [measurementWeightKg, setMeasurementWeightKg] = useState('');
-  const [measurementWaistCm, setMeasurementWaistCm] = useState('');
-  const [measurementHipCm, setMeasurementHipCm] = useState('');
-  const [measurementChestCm, setMeasurementChestCm] = useState('');
-  const [measurementArmRelaxedCm, setMeasurementArmRelaxedCm] = useState('');
-  const [measurementArmFlexedCm, setMeasurementArmFlexedCm] = useState('');
-  const [measurementThighCm, setMeasurementThighCm] = useState('');
-  const [measurementCalfCm, setMeasurementCalfCm] = useState('');
-  const [measurementNotes, setMeasurementNotes] = useState('');
-  const [measurementError, setMeasurementError] = useState<string | null>(null);
+  const capture = useCapture(); const voiceBusy = capture.busy || capture.isRecording;
+  const [workoutTranscript, setWorkoutTranscript] = useState('');
+  const [planTranscript, setPlanTranscript] = useState('');
+  const [lastSavedSession, setLastSavedSession] = useState<WorkoutSession | null>(null);
 
-  const [planLocation, setPlanLocation] = useState<'home' | 'gym'>('home');
-  const [planEnergy, setPlanEnergy] = useState('6');
-  const [planTimeMin, setPlanTimeMin] = useState('45');
-  const [planDesiredMode, setPlanDesiredMode] = useState<'auto' | 'minimum' | 'optimal'>('auto');
+  const [measurementDate, setMeasurementDate] = useState(localDateKey());
+  const [measurementInputs, setMeasurementInputs] = useState<MeasurementInputs>(EMPTY_MEASUREMENTS);
+  const [savingMeasurement, setSavingMeasurement] = useState(false);
 
-  const [sessionDate, setSessionDate] = useState(new Date().toISOString().slice(0, 10));
-  const [sessionLevel, setSessionLevel] = useState<'minimum' | 'optimal'>('minimum');
-  const [sessionLocation, setSessionLocation] = useState<'home' | 'gym'>('home');
-  const [sessionFocusCode, setSessionFocusCode] = useState('');
-  const [sessionDurationMin, setSessionDurationMin] = useState('15');
-  const [sessionEnergy, setSessionEnergy] = useState('6');
-  const [sessionRpe, setSessionRpe] = useState('7');
-  const [sessionNotes, setSessionNotes] = useState('');
-  const [sessionFallbackUsed, setSessionFallbackUsed] = useState(false);
-  const [sessionError, setSessionError] = useState<string | null>(null);
-  const [sessionLogs, setSessionLogs] = useState<EditableExerciseLog[]>([]);
-
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const loadData = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true);
     try {
-      const [nutritionProfileRes, nutritionEntriesRes, dashboardRes] = await Promise.all([
-        fetchNutritionProfile(),
-        fetchNutritionEntries({ today: true, limit: 50 }),
-        fetchExerciseDashboard(),
-      ]);
-
-      setNutritionProfile(nutritionProfileRes.profile || null);
-      setNutritionTotals(
-        nutritionProfileRes.daily_totals || { protein: 0, carbs: 0, fat: 0, calories: 0 },
-      );
-      setFoodEntries(nutritionEntriesRes.entries || []);
-
-      setDashboard(dashboardRes);
-      setExerciseProfile(dashboardRes.profile || null);
-      setWorkoutPlan(dashboardRes.today_plan || null);
-      setActivePlanMode('primary');
+      const response = await fetchExerciseDashboard();
+      setDashboard(response);
+      setProfile(response.profile || null);
+      setWorkoutPlan(response.today_plan || null);
+      setError(null);
     } catch {
-      setError('No se pudieron cargar los datos de Cuerpo.');
+      setError('No pude cargar Cuerpo.');
     } finally {
       setLoading(false);
     }
   }, []);
 
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
+  useEffect(() => { void loadData(); }, [loadData]);
 
   useEffect(() => {
-    if (!exerciseProfile) {
-      return;
-    }
-    setProfileFitnessLevel(exerciseProfile.fitness_level || 'beginner');
-    setProfilePrimaryGoal(exerciseProfile.primary_goal || 'muscle_gain');
-    setProfileDays(String(exerciseProfile.workout_days_per_week ?? 3));
-    setProfileMinimumMin(String(exerciseProfile.minimum_session_min ?? 12));
-    setProfileOptimalMin(
-      String(exerciseProfile.optimal_session_min ?? exerciseProfile.time_per_workout_min ?? 45),
-    );
-    setProfileHeightCm(exerciseProfile.height_cm != null ? String(exerciseProfile.height_cm) : '');
-    setProfilePreferredLocation(exerciseProfile.preferred_location || 'either');
-    setProfileHasGym(Boolean(exerciseProfile.has_gym_access));
-    setProfileGymStartDate(exerciseProfile.gym_start_date || '');
-    setProfileScheduleDays(listToCsv(exerciseProfile.schedule_days || parseJsonList(exerciseProfile.schedule_days_json)));
-    setProfileBarriers(listToCsv(exerciseProfile.barriers || parseJsonList(exerciseProfile.barriers_json)));
-    setProfileEnjoyment(listToCsv(exerciseProfile.enjoyment || parseJsonList(exerciseProfile.enjoyment_json)));
-    setProfileNotes(exerciseProfile.notes || '');
-    setProfileTrainingHistory(exerciseProfile.training_history_notes || '');
-  }, [exerciseProfile]);
+    if (!profile) return;
+    setFitnessLevel(profile.fitness_level || 'beginner');
+    setPrimaryGoal(profile.primary_goal || 'muscle_gain');
+    setDaysPerWeek(profile.workout_days_per_week || 3);
+    setMinimumMinutes(profile.minimum_session_min || 12);
+    setOptimalMinutes(profile.optimal_session_min || profile.time_per_workout_min || 45);
+    setHeightCm(profile.height_cm != null ? String(profile.height_cm) : '180');
+    setPreferredLocation(profile.preferred_location || 'either');
+    setHasGym(Boolean(profile.has_gym_access));
+    setScheduleDays(profile.schedule_days || parseJsonList(profile.schedule_days_json));
+  }, [profile]);
 
-  useEffect(() => {
-    if (!workoutPlan) {
-      return;
-    }
-    const session = activePlanMode === 'fallback' ? workoutPlan.fallback_session : workoutPlan.primary_session;
-    setPlanLocation(workoutPlan.input.location);
-    setPlanEnergy(String(workoutPlan.input.energy_level));
-    setPlanTimeMin(String(workoutPlan.input.available_time_min));
-    setSessionLevel(session.level);
-    setSessionLocation(session.location);
-    setSessionFocusCode(session.focus_code);
-    setSessionDurationMin(String(session.estimated_duration_min));
-    setSessionFallbackUsed(activePlanMode === 'fallback');
-    setSessionLogs(buildEditableLogsFromPlan(session));
-  }, [activePlanMode, workoutPlan]);
+  const latestMeasurement = dashboard?.latest_measurement || null;
+  const equipmentHome = dashboard?.equipment.filter((item) => item.location === 'home') || [];
+  const equipmentGym = dashboard?.equipment.filter((item) => item.location === 'gym') || [];
+  const activeSectionMeta = BODY_SECTIONS.find((section) => section.id === activeSection) || BODY_SECTIONS[0];
 
-  const proteinTarget = nutritionProfile?.protein_target_g || 0;
-  const proteinProgressPct = proteinTarget > 0
-    ? Math.min(100, Math.round((nutritionTotals.protein / proteinTarget) * 100))
-    : 0;
+  const handlePlanAudio = async (response: Awaited<ReturnType<typeof generateWorkoutPlanFromAudio>>) => {
+    setNotice(null);
+    setError(null);
+    setPlanTranscript('');
 
-  const handleAddFood = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!foodDescription.trim()) {
-      setFoodError('Describe que comiste para guardarlo.');
-      return;
-    }
-
-    setSavingFood(true);
-    setFoodError(null);
-
-    const protein = parseNumber(foodProtein);
-    const carbs = parseNumber(foodCarbs);
-    const fat = parseNumber(foodFat);
-    const calories = parseNumber(foodCalories);
-
-    if ([foodProtein, foodCarbs, foodFat, foodCalories].some(hasInvalidNumberInput)) {
-      setSavingFood(false);
-      setFoodError('Macros y calorias deben ser numeros validos.');
-      return;
-    }
-
-    try {
-      const res = await createNutritionEntry({
-        description: foodDescription.trim(),
-        meal_type: foodMealType,
-        protein_g: protein,
-        carbs_g: carbs,
-        fat_g: fat,
-        calories,
-        notes: foodNotes.trim() || undefined,
-      });
-
-      if (!res.ok) {
-        setFoodError(res.error || 'No se pudo guardar la comida.');
-        return;
-      }
-
-      setFoodDescription('');
-      setFoodMealType('snack');
-      setFoodProtein('');
-      setFoodCarbs('');
-      setFoodFat('');
-      setFoodCalories('');
-      setFoodNotes('');
-      await loadData();
-    } catch {
-      setFoodError('Error guardando comida.');
-    } finally {
-      setSavingFood(false);
-    }
+    setPlanTranscript(response.transcript || '');
+    if (!response.ok || !response.plan) throw new Error(response.error || 'No pude preparar el plan.');
+    setWorkoutPlan(response.plan);
+    setNotice('Plan listo. Puedes cambiarlo con otra nota de voz.');
   };
 
-  const handleSaveExerciseProfile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if ([profileDays, profileMinimumMin, profileOptimalMin, profileHeightCm].some(hasInvalidNumberInput)) {
-      setProfileError('Dias, minutos y altura deben ser numeros validos.');
-      return;
-    }
+  const handleWorkoutAudio = async (response: Awaited<ReturnType<typeof createWorkoutSessionFromAudio>>) => {
+    setNotice(null);
+    setError(null);
+    setWorkoutTranscript('');
+
+    setWorkoutTranscript(response.transcript || '');
+    if (!response.ok || !response.session) throw new Error(response.error || 'No pude guardar el entrenamiento.');
+    setLastSavedSession(response.session);
+    setNotice('Entrenamiento guardado. Nash ya tiene estos detalles.');
+    await loadData(true);
+  };
+
+  const handleSaveProfile = async () => {
     setSavingProfile(true);
-    setProfileError(null);
+    setError(null);
     try {
-      const payload = {
-        fitness_level: profileFitnessLevel,
-        primary_goal: profilePrimaryGoal,
-        workout_days_per_week: parseNumber(profileDays),
-        minimum_session_min: parseNumber(profileMinimumMin),
-        optimal_session_min: parseNumber(profileOptimalMin),
-        time_per_workout_min: parseNumber(profileOptimalMin),
-        height_cm: parseNumber(profileHeightCm),
-        preferred_location: profilePreferredLocation,
-        has_gym_access: profileHasGym ? 1 : 0,
-        gym_start_date: profileGymStartDate || null,
-        schedule_days_json: csvToJson(profileScheduleDays),
-        barriers_json: csvToJson(profileBarriers),
-        enjoyment_json: csvToJson(profileEnjoyment),
-        notes: profileNotes.trim() || null,
-        training_history_notes: profileTrainingHistory.trim() || null,
-      };
-      const res = await updateExerciseProfile(payload);
-      if (!res.ok) {
-        setProfileError('No se pudo guardar el perfil.');
+      const response = await updateExerciseProfile({
+        fitness_level: fitnessLevel,
+        primary_goal: primaryGoal,
+        workout_days_per_week: daysPerWeek,
+        minimum_session_min: minimumMinutes,
+        optimal_session_min: optimalMinutes,
+        time_per_workout_min: optimalMinutes,
+        height_cm: parseNumber(heightCm),
+        preferred_location: preferredLocation,
+        has_gym_access: hasGym ? 1 : 0,
+        schedule_days_json: JSON.stringify(scheduleDays),
+      });
+      if (!response.ok) {
+        setError('No pude guardar la base.');
         return;
       }
+      setNotice('Base actualizada.');
       await loadData();
     } catch {
-      setProfileError('Error guardando perfil de entrenamiento.');
+      setError('No pude guardar la base.');
     } finally {
       setSavingProfile(false);
     }
   };
 
-  const handleAddEquipment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!equipmentLabel.trim()) {
-      setEquipmentError('Ponle un nombre al equipo.');
-      return;
-    }
-    if ([equipmentMaxLoad, equipmentQuantity].some(hasInvalidNumberInput)) {
-      setEquipmentError('Carga maxima y cantidad deben ser numeros validos.');
-      return;
-    }
+  const handleAddEquipment = async () => {
+    const category = EQUIPMENT_CATEGORIES.find((item) => item.value === equipmentCategory);
+    if (!category) return;
     setSavingEquipment(true);
-    setEquipmentError(null);
+    setError(null);
     try {
-      const res = await createExerciseEquipment({
+      const response = await createExerciseEquipment({
         location: equipmentLocation,
-        category: equipmentCategory,
-        label: equipmentLabel.trim(),
+        category: category.value,
+        label: category.label,
         max_load_kg: parseNumber(equipmentMaxLoad) ?? undefined,
-        quantity: parseNumber(equipmentQuantity) ?? undefined,
-        notes: equipmentNotes.trim() || undefined,
+        quantity: parseNumber(equipmentQuantity) ?? 1,
       });
-      if (!res.ok) {
-        setEquipmentError(res.error || 'No se pudo guardar el equipo.');
+      if (!response.ok) {
+        setError(response.error || 'No pude guardar el equipo.');
         return;
       }
-      setEquipmentLabel('');
       setEquipmentMaxLoad('');
-      setEquipmentQuantity('1');
-      setEquipmentNotes('');
+      setNotice(`${category.label} agregado.`);
       await loadData();
     } catch {
-      setEquipmentError('Error guardando equipo.');
+      setError('No pude guardar el equipo.');
     } finally {
       setSavingEquipment(false);
     }
   };
 
-  const handleDeleteEquipment = async (id: number) => {
-    await deleteExerciseEquipment(id);
-    await loadData();
-  };
-
-  const handleAddMeasurement = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const measurementInputs = [
-      measurementWeightKg,
-      measurementWaistCm,
-      measurementHipCm,
-      measurementChestCm,
-      measurementArmRelaxedCm,
-      measurementArmFlexedCm,
-      measurementThighCm,
-      measurementCalfCm,
-    ];
-    if (!measurementInputs.some((value) => value.trim().length > 0)) {
-      setMeasurementError('Guarda al menos una medida corporal.');
-      return;
-    }
-    if (measurementInputs.some(hasInvalidNumberInput)) {
-      setMeasurementError('Las mediciones deben ser numeros validos.');
+  const handleSaveMeasurement = async () => {
+    const values = Object.fromEntries(
+      Object.entries(measurementInputs)
+        .map(([key, value]) => [key, parseNumber(value)])
+        .filter(([, value]) => value != null),
+    );
+    if (!Object.keys(values).length) {
+      setError('Agrega al menos una medida.');
       return;
     }
     setSavingMeasurement(true);
-    setMeasurementError(null);
+    setError(null);
     try {
-      const res = await createExerciseMeasurement({
-        taken_on: measurementTakenOn,
-        weight_kg: parseNumber(measurementWeightKg),
-        waist_cm: parseNumber(measurementWaistCm),
-        hip_cm: parseNumber(measurementHipCm),
-        chest_cm: parseNumber(measurementChestCm),
-        arm_relaxed_cm: parseNumber(measurementArmRelaxedCm),
-        arm_flexed_cm: parseNumber(measurementArmFlexedCm),
-        thigh_cm: parseNumber(measurementThighCm),
-        calf_cm: parseNumber(measurementCalfCm),
-        notes: measurementNotes.trim() || null,
-      });
-      if (!res.ok) {
-        setMeasurementError('No se pudo guardar la medicion.');
+      const response = await createExerciseMeasurement({ taken_on: measurementDate, ...values });
+      if (!response.ok) {
+        setError('No pude guardar las medidas.');
         return;
       }
-      setMeasurementNotes('');
+      setMeasurementInputs(EMPTY_MEASUREMENTS);
+      setNotice('Medidas guardadas.');
       await loadData();
     } catch {
-      setMeasurementError('Error guardando medicion.');
+      setError('No pude guardar las medidas.');
     } finally {
       setSavingMeasurement(false);
     }
   };
 
-  const handleGeneratePlan = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if ([planEnergy, planTimeMin].some(hasInvalidNumberInput)) {
-      setSessionError('Energia y minutos disponibles deben ser numeros validos.');
+  const handleMeasurementAudio = async (response: Awaited<ReturnType<typeof createExerciseMeasurementFromAudio>>) => {
+    setError(null);
+
+    if (!response.ok) {
+      setError(response.error || 'No pude reconocer las medidas.');
       return;
     }
-    setGeneratingPlan(true);
-    setSessionError(null);
-    try {
-      const res = await generateWorkoutPlan({
-        location: planLocation,
-        energy_level: parseNumber(planEnergy) ?? 6,
-        available_time_min: parseNumber(planTimeMin) ?? 45,
-        desired_mode: planDesiredMode,
-      });
-      setWorkoutPlan(res.plan);
-      setActivePlanMode('primary');
-    } catch {
-      setSessionError('No se pudo generar el plan de hoy.');
-    } finally {
-      setGeneratingPlan(false);
-    }
+    setNotice(`${response.captured_fields?.length || 0} medidas guardadas.`);
+    await loadData();
   };
 
-  const loadPlanIntoLogger = (mode: 'primary' | 'fallback') => {
-    setActivePlanMode(mode);
-    setSessionNotes(mode === 'fallback' ? 'Use la version de rescate en casa.' : '');
+  const toggleScheduleDay = (day: string) => {
+    setScheduleDays((current) => current.includes(day)
+      ? current.filter((item) => item !== day)
+      : [...current, day]);
   };
 
-  const handleUpdateSet = (
-    exerciseIndex: number,
-    setIndex: number,
-    field: keyof EditableSet,
-    value: string | boolean,
-  ) => {
-    setSessionLogs((current) => current.map((exercise, exIdx) => {
-      if (exIdx !== exerciseIndex) {
-        return exercise;
-      }
-      return {
-        ...exercise,
-        sets: exercise.sets.map((setItem, sIdx) => {
-          if (sIdx !== setIndex) {
-            return setItem;
-          }
-          return { ...setItem, [field]: value };
-        }),
-      };
-    }));
-  };
-
-  const handleUpdateExerciseNote = (exerciseIndex: number, notes: string) => {
-    setSessionLogs((current) => current.map((exercise, exIdx) => (
-      exIdx === exerciseIndex ? { ...exercise, notes } : exercise
-    )));
-  };
-
-  const handleAddCustomExercise = () => {
-    setSessionLogs((current) => [
-      ...current,
-      {
-        exercise_name: '',
-        movement_pattern: 'custom',
-        equipment_context: 'libre',
-        location: sessionLocation,
-        notes: '',
-        rep_range: '8-12',
-        sets: [{
-          reps: '',
-          weight_kg: '',
-          rir: '2',
-          rpe: '',
-          reached_failure: false,
-          completed: false,
-        }],
-      },
-    ]);
-  };
-
-  const handleUpdateExerciseName = (exerciseIndex: number, name: string) => {
-    setSessionLogs((current) => current.map((exercise, exIdx) => (
-      exIdx === exerciseIndex ? { ...exercise, exercise_name: name } : exercise
-    )));
-  };
-
-  const handleSaveSession = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if ([sessionDurationMin, sessionEnergy, sessionRpe].some(hasInvalidNumberInput)) {
-      setSessionError('Duracion, energia y RPE deben ser numeros validos.');
-      return;
-    }
-    setSavingSession(true);
-    setSessionError(null);
-    try {
-      const logs: ExerciseLogEntry[] = sessionLogs
-        .map((exercise) => ({
-          exercise_name: exercise.exercise_name.trim(),
-          movement_pattern: exercise.movement_pattern,
-          equipment_context: exercise.equipment_context,
-          location: sessionLocation,
-          notes: exercise.notes.trim() || undefined,
-          sets: exercise.sets
-            .map((setItem) => {
-              const reps = parseNumber(setItem.reps);
-              const weightKg = parseNumber(setItem.weight_kg);
-              const rir = parseNumber(setItem.rir);
-              const rpe = parseNumber(setItem.rpe);
-              const completed = Boolean(setItem.completed || reps != null || weightKg != null);
-              if (!completed) {
-                return null;
-              }
-              return {
-                reps,
-                weight_kg: weightKg ?? 0,
-                rir,
-                rpe,
-                reached_failure: setItem.reached_failure,
-                completed,
-              };
-            })
-            .filter(Boolean) as ExerciseLogEntry['sets'],
-        }))
-        .filter((exercise) => exercise.exercise_name.length > 0 && exercise.sets.length > 0);
-
-      if (logs.length === 0) {
-        setSessionError('Registra al menos un ejercicio con una serie hecha.');
-        return;
-      }
-
-      const res = await createWorkoutSession({
-        date: sessionDate,
-        level: sessionLevel,
-        focus_code: sessionFocusCode || undefined,
-        planned_location: sessionLocation,
-        actual_location: sessionLocation,
-        duration_min: parseNumber(sessionDurationMin) ?? undefined,
-        notes: sessionNotes.trim() || undefined,
-        energy_level: parseNumber(sessionEnergy) ?? undefined,
-        session_rpe: parseNumber(sessionRpe) ?? undefined,
-        fallback_used: sessionFallbackUsed,
-        plan_source: 'generated',
-        completed: 1,
-        exercise_logs: logs,
-      });
-      if (!res.ok) {
-        setSessionError(res.error || 'No se pudo guardar el entrenamiento.');
-        return;
-      }
-      setSessionNotes('');
-      await loadData();
-    } catch {
-      setSessionError('Error guardando entrenamiento.');
-    } finally {
-      setSavingSession(false);
-    }
-  };
-
-  const nutritionRestrictions = parseJsonList(nutritionProfile?.restrictions_json);
-  const nutritionSupplements = parseJsonList(nutritionProfile?.supplements_json);
-
-  const equipmentHome = dashboard?.equipment.filter((item) => item.location === 'home') || [];
-  const equipmentGym = dashboard?.equipment.filter((item) => item.location === 'gym') || [];
-  const latestMeasurement = dashboard?.latest_measurement || null;
-  const currentPlanSession = workoutPlan
-    ? (activePlanMode === 'fallback' ? workoutPlan.fallback_session : workoutPlan.primary_session)
-    : null;
-
+  const route = activeSection === 'log' || activeSection === 'history' ? captureRoutes.workout : activeSection === 'today' ? captureRoutes.workout_plan : activeSection === 'progress' ? captureRoutes.measurements : noteRoute('body', 'Cuerpo');
+  useCaptureTarget(route, async (result: Awaited<ReturnType<typeof createWorkoutSessionFromAudio>> & Awaited<ReturnType<typeof generateWorkoutPlanFromAudio>> & Awaited<ReturnType<typeof createExerciseMeasurementFromAudio>>) => {
+    if (route.context === 'workout') await handleWorkoutAudio(result);
+    else if (route.context === 'workout_plan') await handlePlanAudio(result);
+    else if (route.context === 'measurements') await handleMeasurementAudio(result);
+  });
+  useDataRefresh(loadData);
   return (
     <>
-      <div className="max-w-6xl mx-auto px-4 py-6 space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div>
-            <h2 className="text-xl font-semibold text-[var(--nash-prussian)]">Cuerpo</h2>
-            <p className="text-sm text-[var(--nash-text-muted)]">
-              Motor de entrenamiento realista para ganar musculo sin depender de motivacion perfecta.
-            </p>
+      <div className="nash-body-page">
+        <div className="nash-body-layout">
+          <div className="body-controls">
+            <label className="workspace-selector">Cuerpo<select value={activeSection} disabled={voiceBusy} onChange={e => { setActiveSection(e.target.value as BodySection); setNotice(null); setError(null); }}>{BODY_SECTIONS.map(section => <option key={section.id} value={section.id}>{section.label}</option>)}</select></label>
+            <details><summary>Configuración</summary><button type="button" disabled={voiceBusy} onClick={() => setShowDiscovery(true)}>Revisar objetivos</button><button type="button" disabled={voiceBusy} onClick={() => void loadData()}>Actualizar</button></details>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              onClick={() => setDiscoveryMode('nutrition')}
-              className="px-3 py-2 rounded-lg bg-[var(--nash-teal-soft)] text-[var(--nash-teal)] border border-[var(--nash-teal)] text-sm font-medium cursor-pointer hover:opacity-90"
-            >
-              Descubrir Nutricion
-            </button>
-            <button
-              onClick={() => setDiscoveryMode('exercise')}
-              className="px-3 py-2 rounded-lg bg-[var(--nash-prussian-soft)] text-[var(--nash-prussian)] border border-[var(--nash-prussian)] text-sm font-medium cursor-pointer hover:opacity-90"
-            >
-              Descubrir Ejercicio
-            </button>
-            <button
-              onClick={loadData}
-              className="px-3 py-2 rounded-lg border border-[var(--nash-border)] text-sm text-[var(--nash-text-muted)] cursor-pointer hover:text-[var(--nash-text)]"
-            >
-              Actualizar
-            </button>
-          </div>
-        </div>
 
-        {error && <p className="text-sm text-[var(--nash-warning)]">{error}</p>}
-        {loading && <p className="text-sm text-[var(--nash-text-muted)]">Cargando modulo...</p>}
+          <main className="nash-body-content">
+            <header className="nash-body-content-heading">
 
-        {!loading && (
-          <>
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <section className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded-xl p-5 space-y-5">
-                <div>
-                  <h3 className="font-semibold text-[var(--nash-text)]">Nutricion</h3>
-                  <p className="text-xs text-[var(--nash-text-muted)]">
-                    Proteina y comida del dia para que el entrenamiento tenga con que crecer.
-                  </p>
-                </div>
+              <h1>{activeSectionMeta.label}</h1>
+            </header>
 
-                <div className="grid grid-cols-2 gap-3 text-sm">
-                  <div className="bg-[var(--nash-surface-2)] rounded-lg p-3">
-                    <p className="text-xs text-[var(--nash-text-muted)]">Peso actual</p>
-                    <p className="font-semibold">{nutritionProfile?.weight_kg ?? '-'} kg</p>
-                  </div>
-                  <div className="bg-[var(--nash-surface-2)] rounded-lg p-3">
-                    <p className="text-xs text-[var(--nash-text-muted)]">Meta proteina</p>
-                    <p className="font-semibold">{proteinTarget ? `${proteinTarget} g` : '-'}</p>
-                  </div>
-                </div>
+            {error && <p className="nash-inline-message is-error" role="alert">{error}</p>}
+            {notice && <p className="nash-inline-message is-success" role="status">{notice}</p>}
+            {loading && <div className="nash-empty-state">Preparando Cuerpo...</div>}
 
-                <div className="bg-[var(--nash-surface-2)] rounded-lg p-3 space-y-2">
-                  <div className="flex items-center justify-between text-sm">
-                    <span>Proteina hoy</span>
-                    <span className="font-semibold">
-                      {Math.round(nutritionTotals.protein)}g
-                      {proteinTarget > 0 ? ` / ${Math.round(proteinTarget)}g` : ''}
-                    </span>
-                  </div>
-                  {proteinTarget > 0 && (
-                    <>
-                      <div className="h-2 bg-[var(--nash-border)] rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-[var(--nash-teal)] transition-all"
-                          style={{ width: `${proteinProgressPct}%` }}
-                        />
-                      </div>
-                      <p className="text-xs text-[var(--nash-text-muted)]">
-                        {proteinProgressPct}% de la meta diaria
-                      </p>
-                    </>
-                  )}
-                  <p className="text-xs text-[var(--nash-text-muted)]">
-                    Carbs: {Math.round(nutritionTotals.carbs)}g · Grasa: {Math.round(nutritionTotals.fat)}g · Calorias: {Math.round(nutritionTotals.calories)}
-                  </p>
-                </div>
+            {!loading && activeSection === 'log' && (
+              <section className="nash-body-workspace nash-workout-log">
 
-                {(nutritionRestrictions.length > 0 || nutritionSupplements.length > 0) && (
-                  <div className="text-xs text-[var(--nash-text-muted)] space-y-1">
-                    {nutritionRestrictions.length > 0 && <p>Restricciones: {nutritionRestrictions.join(', ')}</p>}
-                    {nutritionSupplements.length > 0 && <p>Suplementos: {nutritionSupplements.join(', ')}</p>}
-                  </div>
+                {workoutTranscript && !notice && (
+                  <details className="nash-compact-details" open><summary>Lo que escuchó Nash</summary><p>{workoutTranscript}</p></details>
                 )}
-
-                <form onSubmit={handleAddFood} className="space-y-2">
-                  <p className="text-sm font-medium">Agregar comida</p>
-                  <textarea
-                    value={foodDescription}
-                    onChange={(e) => setFoodDescription(e.target.value)}
-                    placeholder="Ej: almuerzo: pollo con arroz y ensalada"
-                    rows={2}
-                    className="w-full bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                  />
-                  <div className="grid grid-cols-2 gap-2">
-                    <select
-                      value={foodMealType}
-                      onChange={(e) => setFoodMealType(e.target.value as 'breakfast' | 'lunch' | 'dinner' | 'snack')}
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    >
-                      {Object.entries(MEAL_LABELS).map(([value, label]) => (
-                        <option key={value} value={value}>{label}</option>
-                      ))}
-                    </select>
-                    <input
-                      value={foodCalories}
-                      onChange={(e) => setFoodCalories(e.target.value)}
-                      placeholder="Calorias (opc)"
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    />
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <input
-                      value={foodProtein}
-                      onChange={(e) => setFoodProtein(e.target.value)}
-                      placeholder="Proteina g"
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    />
-                    <input
-                      value={foodCarbs}
-                      onChange={(e) => setFoodCarbs(e.target.value)}
-                      placeholder="Carbs g"
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    />
-                    <input
-                      value={foodFat}
-                      onChange={(e) => setFoodFat(e.target.value)}
-                      placeholder="Grasa g"
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    />
-                  </div>
-                  <input
-                    value={foodNotes}
-                    onChange={(e) => setFoodNotes(e.target.value)}
-                    placeholder="Notas (opcional)"
-                    className="w-full bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                  />
-                  {foodError && <p className="text-xs text-[var(--nash-warning)]">{foodError}</p>}
-                  <button
-                    type="submit"
-                    disabled={savingFood}
-                    className="px-3 py-2 rounded-lg bg-[var(--nash-accent)] text-white text-sm font-medium hover:opacity-90 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
-                  >
-                    {savingFood ? 'Guardando...' : 'Guardar comida'}
-                  </button>
-                </form>
-
-                <div className="space-y-2">
-                  <p className="text-sm font-medium">Comidas de hoy ({foodEntries.length})</p>
-                  {foodEntries.length === 0 && (
-                    <p className="text-xs text-[var(--nash-text-muted)]">Aun no registras comidas hoy.</p>
-                  )}
-                  {foodEntries.slice().reverse().map((entry) => (
-                    <div key={entry.id} className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg p-3">
-                      <div className="flex items-center justify-between text-xs text-[var(--nash-text-muted)]">
-                        <span>{MEAL_LABELS[entry.meal_type] || entry.meal_type}</span>
-                        <span>{formatDateTime(entry.timestamp)}</span>
-                      </div>
-                      <p className="text-sm mt-1">{entry.description}</p>
-                      <p className="text-xs text-[var(--nash-text-muted)] mt-1">
-                        P: {entry.protein_g ?? 0}g · C: {entry.carbs_g ?? 0}g · G: {entry.fat_g ?? 0}g · Kcal: {entry.calories ?? 0}
-                        {entry.is_estimated ? ' · estimado' : ''}
-                      </p>
-                    </div>
-                  ))}
+                <div className="nash-workout-recent">
+                  <header><h2>Últimos entrenamientos</h2><button type="button" disabled={voiceBusy} onClick={() => setActiveSection('history')}>Ver historial</button></header>
+                  {lastSavedSession && <WorkoutEntry session={lastSavedSession} />}
+                  {(dashboard?.recent_sessions || []).filter((session) => session.id !== lastSavedSession?.id).slice(0, lastSavedSession ? 2 : 3).map((session) => <WorkoutEntry key={session.id} session={session} />)}
+                  {!lastSavedSession && !dashboard?.recent_sessions.length && <p className="nash-empty-line">Sin entrenamientos registrados.</p>}
                 </div>
               </section>
+            )}
 
-              <section className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded-xl p-5 space-y-5">
-                <div>
-                  <h3 className="font-semibold text-[var(--nash-text)]">Motor de entrenamiento</h3>
-                  <p className="text-xs text-[var(--nash-text-muted)]">
-                    Enfoque minimo/optimo, adaptado a energia, equipo y consistencia.
-                  </p>
-                </div>
+            {!loading && activeSection === 'today' && (
+              <section className="nash-body-workspace nash-workout-today">
 
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
-                  <div className="bg-[var(--nash-surface-2)] rounded-lg p-3">
-                    <p className="text-xs text-[var(--nash-text-muted)]">Meta principal</p>
-                    <p className="font-semibold">{exerciseProfile?.primary_goal || 'muscle_gain'}</p>
-                  </div>
-                  <div className="bg-[var(--nash-surface-2)] rounded-lg p-3">
-                    <p className="text-xs text-[var(--nash-text-muted)]">Dias/semana</p>
-                    <p className="font-semibold">{exerciseProfile?.workout_days_per_week ?? 3}</p>
-                  </div>
-                  <div className="bg-[var(--nash-surface-2)] rounded-lg p-3">
-                    <p className="text-xs text-[var(--nash-text-muted)]">Minimo util</p>
-                    <p className="font-semibold">{exerciseProfile?.minimum_session_min ?? 12} min</p>
-                  </div>
-                  <div className="bg-[var(--nash-surface-2)] rounded-lg p-3">
-                    <p className="text-xs text-[var(--nash-text-muted)]">Ultimos 7 dias</p>
-                    <p className="font-semibold">{String(dashboard?.adherence_7?.total_sessions ?? 0)} sesiones</p>
-                  </div>
-                </div>
-
-                <div className="bg-[var(--nash-surface-2)] rounded-lg p-3 text-sm space-y-1">
-                  <p className="font-medium">Lo que el motor esta optimizando</p>
-                  <p className="text-[var(--nash-text-muted)]">
-                    1. Sostener el habito con un piso bajo.
-                  </p>
-                  <p className="text-[var(--nash-text-muted)]">
-                    2. Subir volumen solo cuando la adherencia ya existe.
-                  </p>
-                  <p className="text-[var(--nash-text-muted)]">
-                    3. Usar el plan de casa si el gym no pasa ese dia.
-                  </p>
-                </div>
-
-                <form onSubmit={handleSaveExerciseProfile} className="space-y-3">
-                  <p className="text-sm font-medium">Configuracion de entrenamiento</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    <select
-                      value={profileFitnessLevel}
-                      onChange={(e) => setProfileFitnessLevel(e.target.value as 'beginner' | 'intermediate' | 'advanced')}
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    >
-                      <option value="beginner">Principiante</option>
-                      <option value="intermediate">Intermedio</option>
-                      <option value="advanced">Avanzado</option>
-                    </select>
-                    <select
-                      value={profilePrimaryGoal}
-                      onChange={(e) => setProfilePrimaryGoal(e.target.value as 'muscle_gain' | 'strength' | 'recomposition' | 'general_fitness')}
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    >
-                      <option value="muscle_gain">Ganar musculo</option>
-                      <option value="strength">Fuerza</option>
-                      <option value="recomposition">Recomposicion</option>
-                      <option value="general_fitness">General</option>
-                    </select>
-                  </div>
-
-                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-                    <input
-                      value={profileDays}
-                      onChange={(e) => setProfileDays(e.target.value)}
-                      placeholder="Dias/semana"
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    />
-                    <input
-                      value={profileMinimumMin}
-                      onChange={(e) => setProfileMinimumMin(e.target.value)}
-                      placeholder="Minimo min"
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    />
-                    <input
-                      value={profileOptimalMin}
-                      onChange={(e) => setProfileOptimalMin(e.target.value)}
-                      placeholder="Optimo min"
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    />
-                    <input
-                      value={profileHeightCm}
-                      onChange={(e) => setProfileHeightCm(e.target.value)}
-                      placeholder="Altura cm"
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <select
-                      value={profilePreferredLocation}
-                      onChange={(e) => setProfilePreferredLocation(e.target.value as 'home' | 'gym' | 'either')}
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    >
-                      <option value="either">Lugar flexible</option>
-                      <option value="home">Casa</option>
-                      <option value="gym">Gym</option>
-                    </select>
-                    <input
-                      value={profileGymStartDate}
-                      onChange={(e) => setProfileGymStartDate(e.target.value)}
-                      type="date"
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    />
-                  </div>
-
-                  <label className="flex items-center gap-2 text-sm text-[var(--nash-text-muted)]">
-                    <input
-                      type="checkbox"
-                      checked={profileHasGym}
-                      onChange={(e) => setProfileHasGym(e.target.checked)}
-                    />
-                    Ya tienes acceso a gym
-                  </label>
-
-                  <input
-                    value={profileScheduleDays}
-                    onChange={(e) => setProfileScheduleDays(e.target.value)}
-                    placeholder="Dias ideales (ej: lunes, miercoles, viernes)"
-                    className="w-full bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                  />
-                  <input
-                    value={profileBarriers}
-                    onChange={(e) => setProfileBarriers(e.target.value)}
-                    placeholder="Barreras (ej: pereza, ansiedad, trabajo tarde)"
-                    className="w-full bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                  />
-                  <input
-                    value={profileEnjoyment}
-                    onChange={(e) => setProfileEnjoyment(e.target.value)}
-                    placeholder="Lo que si disfrutas (ej: presses, espalda, sesiones cortas)"
-                    className="w-full bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                  />
-                  <textarea
-                    value={profileTrainingHistory}
-                    onChange={(e) => setProfileTrainingHistory(e.target.value)}
-                    rows={2}
-                    placeholder="Historia de entrenamiento: que te ha servido y que no"
-                    className="w-full bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                  />
-                  <textarea
-                    value={profileNotes}
-                    onChange={(e) => setProfileNotes(e.target.value)}
-                    rows={2}
-                    placeholder="Notas generales"
-                    className="w-full bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                  />
-                  {profileError && <p className="text-xs text-[var(--nash-warning)]">{profileError}</p>}
-                  <button
-                    type="submit"
-                    disabled={savingProfile}
-                    className="px-3 py-2 rounded-lg bg-[var(--nash-prussian)] text-white text-sm font-medium hover:opacity-90 disabled:opacity-50 cursor-pointer"
-                  >
-                    {savingProfile ? 'Guardando...' : 'Guardar configuracion'}
-                  </button>
-                </form>
-              </section>
-            </div>
-
-            <div className="grid grid-cols-1 xl:grid-cols-[1.1fr_0.9fr] gap-6">
-              <section className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded-xl p-5 space-y-5">
-                <div>
-                  <h3 className="font-semibold text-[var(--nash-text)]">Plan de hoy</h3>
-                  <p className="text-xs text-[var(--nash-text-muted)]">
-                    Genera una sesion principal y una ruta de rescate si el gym no pasa.
-                  </p>
-                </div>
-
-                <form onSubmit={handleGeneratePlan} className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-                  <select
-                    value={planLocation}
-                    onChange={(e) => setPlanLocation(e.target.value as 'home' | 'gym')}
-                    className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                  >
-                    <option value="home">Casa</option>
-                    <option value="gym">Gym</option>
-                  </select>
-                  <input
-                    value={planEnergy}
-                    onChange={(e) => setPlanEnergy(e.target.value)}
-                    placeholder="Energia 1-10"
-                    className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                  />
-                  <input
-                    value={planTimeMin}
-                    onChange={(e) => setPlanTimeMin(e.target.value)}
-                    placeholder="Min disponibles"
-                    className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                  />
-                  <select
-                    value={planDesiredMode}
-                    onChange={(e) => setPlanDesiredMode(e.target.value as 'auto' | 'minimum' | 'optimal')}
-                    className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                  >
-                    <option value="auto">Modo auto</option>
-                    <option value="minimum">Minimo</option>
-                    <option value="optimal">Optimo</option>
-                  </select>
-                  <button
-                    type="submit"
-                    disabled={generatingPlan}
-                    className="col-span-2 lg:col-span-4 px-3 py-2 rounded-lg bg-[var(--nash-accent)] text-white text-sm font-medium hover:opacity-90 disabled:opacity-50 cursor-pointer"
-                  >
-                    {generatingPlan ? 'Generando...' : 'Generar plan'}
-                  </button>
-                </form>
-
+                {planTranscript && <details className="nash-compact-details"><summary>Lo que escuchó Nash</summary><p>{planTranscript}</p></details>}
                 {workoutPlan && (
                   <>
-                    <div className="bg-[var(--nash-surface-2)] rounded-lg p-4 space-y-2 text-sm">
-                      <p className="font-medium">
-                        Fase actual: {workoutPlan.training_target.phase === 'foundation' ? 'Base' : 'Build'}
-                      </p>
-                      <p className="text-[var(--nash-text-muted)]">
-                        Objetivo semanal: {workoutPlan.training_target.weekly_sessions_target} sesiones · {workoutPlan.training_target.hard_sets_goal_per_muscle} hard sets por grupo muscular.
-                      </p>
-                      {workoutPlan.notes.map((note) => (
-                        <p key={note} className="text-[var(--nash-text-muted)]">{note}</p>
-                      ))}
-                    </div>
-
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                      {[workoutPlan.primary_session, workoutPlan.fallback_session].map((session, idx) => {
-                        const isFallback = idx === 1;
-                        return (
-                          <div key={session.name} className={`rounded-xl border p-4 space-y-3 ${isFallback ? 'border-[var(--nash-teal)] bg-[var(--nash-teal-soft)]/30' : 'border-[var(--nash-border)] bg-[var(--nash-bg)]'}`}>
-                            <div className="flex items-center justify-between gap-3">
-                              <div>
-                                <p className="font-semibold text-sm">{session.name}</p>
-                                <p className="text-xs text-[var(--nash-text-muted)]">
-                                  {session.level === 'optimal' ? 'Optimo' : 'Minimo'} · {session.location} · {session.estimated_duration_min} min
-                                </p>
-                              </div>
-                              <button
-                                onClick={() => loadPlanIntoLogger(isFallback ? 'fallback' : 'primary')}
-                                className="px-3 py-1.5 rounded-lg border border-[var(--nash-border)] text-xs cursor-pointer hover:bg-white"
-                              >
-                                Usar en registro
-                              </button>
-                            </div>
-                            <p className="text-sm">{session.goal}</p>
-                            <div className="space-y-2">
-                              <p className="text-xs uppercase tracking-wide text-[var(--nash-text-muted)]">Calentamiento</p>
-                              {session.warmup.map((item) => (
-                                <p key={item} className="text-sm text-[var(--nash-text-muted)]">{item}</p>
-                              ))}
-                            </div>
-                            <div className="space-y-3">
-                              {session.exercises.map((exercise) => (
-                                <div key={`${session.name}-${exercise.name}`} className="rounded-lg border border-[var(--nash-border)] bg-white/70 p-3">
-                                  <div className="flex items-center justify-between gap-3">
-                                    <p className="font-medium text-sm">{exercise.name}</p>
-                                    <p className="text-xs text-[var(--nash-text-muted)]">
-                                      {exercise.sets} x {exercise.rep_range}
-                                    </p>
-                                  </div>
-                                  <p className="text-xs text-[var(--nash-text-muted)] mt-1">
-                                    {exercise.equipment_context} · Descanso {exercise.rest_sec}s · {exercise.rir_target}
-                                  </p>
-                                  <p className="text-xs mt-2">{exercise.coaching}</p>
-                                  <p className="text-xs text-[var(--nash-text-muted)] mt-1">
-                                    Referencia previa: {summarizeSetHistory(exercise)}
-                                  </p>
-                                  <p className="text-xs text-[var(--nash-text-muted)] mt-1">{exercise.progression_tip}</p>
-                                  <p className="text-xs text-[var(--nash-text-muted)] mt-1">{exercise.failure_guidance}</p>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    <div className="bg-[var(--nash-surface-2)] rounded-lg p-4 space-y-2">
-                      <p className="text-sm font-medium">Semana sugerida</p>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-sm">
-                        {workoutPlan.weekly_outline.map((item) => (
-                          <div key={`${item.day}-${item.focus_code}`} className="rounded-lg border border-[var(--nash-border)] bg-[var(--nash-bg)] p-3">
-                            <p className="font-medium">{item.day}</p>
-                            <p className="text-xs text-[var(--nash-text-muted)]">{item.session} · {item.location} · {item.focus_code}</p>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
+                    <PlanPreview session={workoutPlan.primary_session} />
+                    <details className="nash-workout-fallback"><summary>Una alternativa más corta</summary><PlanPreview session={workoutPlan.fallback_session} /></details>
+                    <p className="nash-workout-log-link">Cuando termines, <button type="button" disabled={voiceBusy} onClick={() => { setActiveSection('log'); setNotice(null); }}>cuéntalo en Registro</button>.</p>
                   </>
                 )}
               </section>
+            )}
 
-              <section className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded-xl p-5 space-y-5">
-                <div>
-                  <h3 className="font-semibold text-[var(--nash-text)]">Registrar entrenamiento</h3>
-                  <p className="text-xs text-[var(--nash-text-muted)]">
-                    Guarda reps, peso, RIR y fallo para que Nash entienda progreso real y fatiga.
-                  </p>
-                </div>
-
-                <form onSubmit={handleSaveSession} className="space-y-4">
-                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-                    <input
-                      type="date"
-                      value={sessionDate}
-                      onChange={(e) => setSessionDate(e.target.value)}
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    />
-                    <select
-                      value={sessionLevel}
-                      onChange={(e) => setSessionLevel(e.target.value as 'minimum' | 'optimal')}
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    >
-                      <option value="minimum">Minimo</option>
-                      <option value="optimal">Optimo</option>
-                    </select>
-                    <select
-                      value={sessionLocation}
-                      onChange={(e) => setSessionLocation(e.target.value as 'home' | 'gym')}
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    >
-                      <option value="home">Casa</option>
-                      <option value="gym">Gym</option>
-                    </select>
-                    <input
-                      value={sessionFocusCode}
-                      onChange={(e) => setSessionFocusCode(e.target.value)}
-                      placeholder="Foco (A/B/etc)"
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    />
-                    <input
-                      value={sessionDurationMin}
-                      onChange={(e) => setSessionDurationMin(e.target.value)}
-                      placeholder="Duracion min"
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    />
-                    <input
-                      value={sessionEnergy}
-                      onChange={(e) => setSessionEnergy(e.target.value)}
-                      placeholder="Energia 1-10"
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    />
-                    <input
-                      value={sessionRpe}
-                      onChange={(e) => setSessionRpe(e.target.value)}
-                      placeholder="RPE sesion"
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    />
-                    <label className="flex items-center gap-2 rounded-lg border border-[var(--nash-border)] px-3 py-2 text-sm text-[var(--nash-text-muted)]">
-                      <input
-                        type="checkbox"
-                        checked={sessionFallbackUsed}
-                        onChange={(e) => setSessionFallbackUsed(e.target.checked)}
-                      />
-                      Fue plan rescate
-                    </label>
-                  </div>
-
-                  {currentPlanSession && (
-                    <p className="text-xs text-[var(--nash-text-muted)]">
-                      Registro actual cargado desde: {currentPlanSession.name}
-                    </p>
-                  )}
-
-                  <div className="space-y-3">
-                    {sessionLogs.map((exercise, exerciseIndex) => (
-                      <div key={`${exercise.exercise_name || 'custom'}-${exerciseIndex}`} className="rounded-xl border border-[var(--nash-border)] bg-[var(--nash-bg)] p-4 space-y-3">
-                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                          <input
-                            value={exercise.exercise_name}
-                            onChange={(e) => handleUpdateExerciseName(exerciseIndex, e.target.value)}
-                            placeholder="Nombre del ejercicio"
-                            className="w-full sm:max-w-xs bg-white border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                          />
-                          <p className="text-xs text-[var(--nash-text-muted)]">
-                            {exercise.equipment_context} · rango {exercise.rep_range}
-                          </p>
-                        </div>
-                        <div className="space-y-2">
-                          {exercise.sets.map((setItem, setIndex) => (
-                            <div key={`${exercise.exercise_name || 'custom'}-set-${setIndex}`} className="grid grid-cols-2 lg:grid-cols-6 gap-2 text-sm">
-                              <input
-                                value={setItem.reps}
-                                onChange={(e) => handleUpdateSet(exerciseIndex, setIndex, 'reps', e.target.value)}
-                                placeholder={`Set ${setIndex + 1} reps`}
-                                className="bg-white border border-[var(--nash-border)] rounded-lg px-3 py-2"
-                              />
-                              <input
-                                value={setItem.weight_kg}
-                                onChange={(e) => handleUpdateSet(exerciseIndex, setIndex, 'weight_kg', e.target.value)}
-                                placeholder="Peso kg"
-                                className="bg-white border border-[var(--nash-border)] rounded-lg px-3 py-2"
-                              />
-                              <input
-                                value={setItem.rir}
-                                onChange={(e) => handleUpdateSet(exerciseIndex, setIndex, 'rir', e.target.value)}
-                                placeholder="RIR"
-                                className="bg-white border border-[var(--nash-border)] rounded-lg px-3 py-2"
-                              />
-                              <input
-                                value={setItem.rpe}
-                                onChange={(e) => handleUpdateSet(exerciseIndex, setIndex, 'rpe', e.target.value)}
-                                placeholder="RPE"
-                                className="bg-white border border-[var(--nash-border)] rounded-lg px-3 py-2"
-                              />
-                              <label className="flex items-center gap-2 rounded-lg border border-[var(--nash-border)] px-3 py-2 text-xs text-[var(--nash-text-muted)]">
-                                <input
-                                  type="checkbox"
-                                  checked={setItem.completed}
-                                  onChange={(e) => handleUpdateSet(exerciseIndex, setIndex, 'completed', e.target.checked)}
-                                />
-                                Hecho
-                              </label>
-                              <label className="flex items-center gap-2 rounded-lg border border-[var(--nash-border)] px-3 py-2 text-xs text-[var(--nash-text-muted)]">
-                                <input
-                                  type="checkbox"
-                                  checked={setItem.reached_failure}
-                                  onChange={(e) => handleUpdateSet(exerciseIndex, setIndex, 'reached_failure', e.target.checked)}
-                                />
-                                Fallo
-                              </label>
-                            </div>
-                          ))}
-                        </div>
-                        <input
-                          value={exercise.notes}
-                          onChange={(e) => handleUpdateExerciseNote(exerciseIndex, e.target.value)}
-                          placeholder="Notas del ejercicio"
-                          className="w-full bg-white border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                        />
-                      </div>
+            {!loading && activeSection === 'base' && (
+              <section className="nash-body-workspace nash-body-base">
+                <div className="nash-setting-block">
+                  <span>Nivel</span>
+                  <div className="nash-choice-row">
+                    {(['beginner', 'intermediate', 'advanced'] as const).map((value) => (
+                      <button type="button" key={value} className={choiceClass(fitnessLevel === value)} onClick={() => setFitnessLevel(value)}>
+                        {value === 'beginner' ? 'Inicio' : value === 'intermediate' ? 'Medio' : 'Avanzado'}
+                      </button>
                     ))}
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={handleAddCustomExercise}
-                    className="px-3 py-2 rounded-lg border border-[var(--nash-border)] text-sm cursor-pointer hover:bg-[var(--nash-bg)]"
-                  >
-                    Agregar ejercicio libre
-                  </button>
-
-                  <textarea
-                    value={sessionNotes}
-                    onChange={(e) => setSessionNotes(e.target.value)}
-                    rows={2}
-                    placeholder="Notas de sesion: dolor, animo, sueño, interrupciones, ajustes"
-                    className="w-full bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                  />
-                  {sessionError && <p className="text-xs text-[var(--nash-warning)]">{sessionError}</p>}
-                  <button
-                    type="submit"
-                    disabled={savingSession}
-                    className="px-3 py-2 rounded-lg bg-[var(--nash-accent)] text-white text-sm font-medium hover:opacity-90 disabled:opacity-50 cursor-pointer"
-                  >
-                    {savingSession ? 'Guardando...' : 'Guardar entrenamiento'}
-                  </button>
-                </form>
+                </div>
+                <div className="nash-setting-block">
+                  <span>Meta</span>
+                  <div className="nash-choice-row">
+                    {([['muscle_gain', 'Musculo'], ['strength', 'Fuerza'], ['recomposition', 'Recomposicion'], ['general_fitness', 'General']] as const).map(([value, label]) => (
+                      <button type="button" key={value} className={choiceClass(primaryGoal === value)} onClick={() => setPrimaryGoal(value)}>{label}</button>
+                    ))}
+                  </div>
+                </div>
+                <div className="nash-setting-cards">
+                  <article><span>Dias</span><strong>{daysPerWeek}</strong><div>{[2, 3, 4, 5].map((value) => <button type="button" key={value} className={daysPerWeek === value ? 'is-active' : ''} onClick={() => setDaysPerWeek(value)}>{value}</button>)}</div></article>
+                  <article><span>Minimo</span><strong>{minimumMinutes}<small> min</small></strong><div>{[8, 12, 15, 20].map((value) => <button type="button" key={value} className={minimumMinutes === value ? 'is-active' : ''} onClick={() => setMinimumMinutes(value)}>{value}</button>)}</div></article>
+                  <article><span>Completo</span><strong>{optimalMinutes}<small> min</small></strong><div>{[30, 45, 60, 75].map((value) => <button type="button" key={value} className={optimalMinutes === value ? 'is-active' : ''} onClick={() => setOptimalMinutes(value)}>{value}</button>)}</div></article>
+                  <article><span>Altura</span><strong><input type="number" value={heightCm} onChange={(event) => setHeightCm(event.target.value)} /><small> cm</small></strong></article>
+                </div>
+                <div className="nash-setting-block">
+                  <span>Lugar</span>
+                  <div className="nash-choice-row">
+                    {(['home', 'gym', 'either'] as const).map((value) => (
+                      <button type="button" key={value} className={choiceClass(preferredLocation === value)} onClick={() => setPreferredLocation(value)}>{value === 'home' ? 'Casa' : value === 'gym' ? 'Gym' : 'Flexible'}</button>
+                    ))}
+                    <button type="button" className={choiceClass(hasGym)} onClick={() => setHasGym((current) => !current)}>Acceso gym</button>
+                  </div>
+                </div>
+                <div className="nash-setting-block">
+                  <span>Dias ideales</span>
+                  <div className="nash-choice-row is-days">
+                    {WEEK_DAYS.map((day) => <button type="button" key={day} className={choiceClass(scheduleDays.includes(day))} onClick={() => toggleScheduleDay(day)}>{day.slice(0, 2)}</button>)}
+                  </div>
+                </div>
+                <button type="button" className="nash-primary-action" onClick={handleSaveProfile} disabled={savingProfile}>{savingProfile ? 'Guardando...' : 'Guardar base'}</button>
               </section>
-            </div>
+            )}
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <section className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded-xl p-5 space-y-5">
-                <div>
-                  <h3 className="font-semibold text-[var(--nash-text)]">Equipo disponible</h3>
-                  <p className="text-xs text-[var(--nash-text-muted)]">
-                    Registra lo que si tienes en casa y en gym para que Nash no invente rutinas imposibles.
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
-                  <div className="bg-[var(--nash-surface-2)] rounded-lg p-3 space-y-2">
-                    <p className="font-medium">Casa</p>
-                    {equipmentHome.length === 0 && <p className="text-xs text-[var(--nash-text-muted)]">Nada registrado.</p>}
-                    {equipmentHome.map((item) => (
-                      <div key={item.id} className="flex items-center justify-between gap-2 rounded-lg bg-[var(--nash-bg)] border border-[var(--nash-border)] px-3 py-2">
-                        <div>
-                          <p>{item.label}</p>
-                          <p className="text-xs text-[var(--nash-text-muted)]">{item.category}{item.max_load_kg ? ` · max ${item.max_load_kg}kg` : ''}</p>
-                        </div>
-                        <button
-                          onClick={() => handleDeleteEquipment(item.id)}
-                          className="text-xs text-[var(--nash-warning)] cursor-pointer"
-                        >
-                          Quitar
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="bg-[var(--nash-surface-2)] rounded-lg p-3 space-y-2">
-                    <p className="font-medium">Gym</p>
-                    {equipmentGym.length === 0 && <p className="text-xs text-[var(--nash-text-muted)]">Nada registrado.</p>}
-                    {equipmentGym.map((item) => (
-                      <div key={item.id} className="flex items-center justify-between gap-2 rounded-lg bg-[var(--nash-bg)] border border-[var(--nash-border)] px-3 py-2">
-                        <div>
-                          <p>{item.label}</p>
-                          <p className="text-xs text-[var(--nash-text-muted)]">{item.category}{item.max_load_kg ? ` · max ${item.max_load_kg}kg` : ''}</p>
-                        </div>
-                        <button
-                          onClick={() => handleDeleteEquipment(item.id)}
-                          className="text-xs text-[var(--nash-warning)] cursor-pointer"
-                        >
-                          Quitar
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                <form onSubmit={handleAddEquipment} className="space-y-2">
-                  <p className="text-sm font-medium">Agregar equipo</p>
-                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-                    <select
-                      value={equipmentLocation}
-                      onChange={(e) => setEquipmentLocation(e.target.value as 'home' | 'gym')}
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    >
-                      <option value="home">Casa</option>
-                      <option value="gym">Gym</option>
-                    </select>
-                    <select
-                      value={equipmentCategory}
-                      onChange={(e) => setEquipmentCategory(e.target.value)}
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    >
-                      {EQUIPMENT_CATEGORIES.map((item) => (
-                        <option key={item.value} value={item.value}>{item.label}</option>
+            {!loading && activeSection === 'equipment' && (
+              <section className="nash-body-workspace nash-equipment-workspace">
+                <div className="nash-equipment-columns">
+                  {([['Casa', equipmentHome], ['Gym', equipmentGym]] as const).map(([label, items]) => (
+                    <div key={label}>
+                      <h2>{label}</h2>
+                      {items.length === 0 && <p className="nash-empty-line">Vacio</p>}
+                      {items.map((item) => (
+                        <article key={item.id}>
+                          <div><strong>{item.label}</strong><span>{item.max_load_kg ? `${item.max_load_kg} kg` : item.category}</span></div>
+                          <button type="button" onClick={async () => { await deleteExerciseEquipment(item.id); await loadData(); }}>Quitar</button>
+                        </article>
                       ))}
-                    </select>
-                    <input
-                      value={equipmentMaxLoad}
-                      onChange={(e) => setEquipmentMaxLoad(e.target.value)}
-                      placeholder="Carga max kg (opc)"
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    />
-                    <input
-                      value={equipmentQuantity}
-                      onChange={(e) => setEquipmentQuantity(e.target.value)}
-                      placeholder="Cantidad"
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    />
-                  </div>
-                  <input
-                    value={equipmentLabel}
-                    onChange={(e) => setEquipmentLabel(e.target.value)}
-                    placeholder="Nombre visible (ej: mancuernas ajustables 24kg)"
-                    className="w-full bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                  />
-                  <input
-                    value={equipmentNotes}
-                    onChange={(e) => setEquipmentNotes(e.target.value)}
-                    placeholder="Notas (opc)"
-                    className="w-full bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                  />
-                  {equipmentError && <p className="text-xs text-[var(--nash-warning)]">{equipmentError}</p>}
-                  <button
-                    type="submit"
-                    disabled={savingEquipment}
-                    className="px-3 py-2 rounded-lg bg-[var(--nash-prussian)] text-white text-sm font-medium hover:opacity-90 disabled:opacity-50 cursor-pointer"
-                  >
-                    {savingEquipment ? 'Guardando...' : 'Guardar equipo'}
-                  </button>
-                </form>
-              </section>
-
-              <section className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded-xl p-5 space-y-5">
-                <div>
-                  <h3 className="font-semibold text-[var(--nash-text)]">Mediciones y progreso</h3>
-                  <p className="text-xs text-[var(--nash-text-muted)]">
-                    Si: vale la pena tomarlas. Lo util es que sean repetibles, no perfectas.
-                  </p>
-                </div>
-
-                <div className="bg-[var(--nash-surface-2)] rounded-lg p-4 space-y-2 text-sm">
-                  {dashboard?.measurement_protocol.why.map((line) => (
-                    <p key={line}>{line}</p>
-                  ))}
-                  <p className="text-[var(--nash-text-muted)]">
-                    Mejor momento: {dashboard?.measurement_protocol.timing.best_moment}
-                  </p>
-                </div>
-
-                <div className="space-y-2 text-xs text-[var(--nash-text-muted)]">
-                  {dashboard?.measurement_protocol.rules.map((rule) => (
-                    <p key={rule}>{rule}</p>
-                  ))}
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {dashboard?.measurement_protocol.sites.map((site) => (
-                    <div key={site.code} className="rounded-lg border border-[var(--nash-border)] bg-[var(--nash-bg)] p-3 space-y-1">
-                      <p className="text-sm font-medium text-[var(--nash-text)]">{site.label}</p>
-                      <p className="text-xs text-[var(--nash-text-muted)]">{site.how}</p>
                     </div>
                   ))}
                 </div>
-
-                <form onSubmit={handleAddMeasurement} className="space-y-2">
-                  <p className="text-sm font-medium">Guardar medicion</p>
-                  <div className="grid grid-cols-2 lg:grid-cols-5 gap-2">
-                    <input
-                      type="date"
-                      value={measurementTakenOn}
-                      onChange={(e) => setMeasurementTakenOn(e.target.value)}
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    />
-                    <input
-                      value={measurementWeightKg}
-                      onChange={(e) => setMeasurementWeightKg(e.target.value)}
-                      placeholder="Peso kg"
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    />
-                    <input
-                      value={measurementWaistCm}
-                      onChange={(e) => setMeasurementWaistCm(e.target.value)}
-                      placeholder="Cintura cm"
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    />
-                    <input
-                      value={measurementHipCm}
-                      onChange={(e) => setMeasurementHipCm(e.target.value)}
-                      placeholder="Cadera cm"
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    />
-                    <input
-                      value={measurementChestCm}
-                      onChange={(e) => setMeasurementChestCm(e.target.value)}
-                      placeholder="Pecho cm"
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    />
-                    <input
-                      value={measurementArmRelaxedCm}
-                      onChange={(e) => setMeasurementArmRelaxedCm(e.target.value)}
-                      placeholder="Brazo relajado cm"
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    />
-                    <input
-                      value={measurementArmFlexedCm}
-                      onChange={(e) => setMeasurementArmFlexedCm(e.target.value)}
-                      placeholder="Brazo flex cm"
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    />
-                    <input
-                      value={measurementThighCm}
-                      onChange={(e) => setMeasurementThighCm(e.target.value)}
-                      placeholder="Muslo cm"
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    />
-                    <input
-                      value={measurementCalfCm}
-                      onChange={(e) => setMeasurementCalfCm(e.target.value)}
-                      placeholder="Pantorrilla cm"
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    />
-                    <input
-                      value={measurementNotes}
-                      onChange={(e) => setMeasurementNotes(e.target.value)}
-                      placeholder="Notas"
-                      className="bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded-lg px-3 py-2 text-sm"
-                    />
+                <div className="nash-equipment-add">
+                  <div className="nash-segmented-control">
+                    <button type="button" className={equipmentLocation === 'home' ? 'is-active' : ''} onClick={() => setEquipmentLocation('home')}>Casa</button>
+                    <button type="button" className={equipmentLocation === 'gym' ? 'is-active' : ''} onClick={() => setEquipmentLocation('gym')}>Gym</button>
                   </div>
-                  {measurementError && <p className="text-xs text-[var(--nash-warning)]">{measurementError}</p>}
-                  <button
-                    type="submit"
-                    disabled={savingMeasurement}
-                    className="px-3 py-2 rounded-lg bg-[var(--nash-accent)] text-white text-sm font-medium hover:opacity-90 disabled:opacity-50 cursor-pointer"
-                  >
-                    {savingMeasurement ? 'Guardando...' : 'Guardar medicion'}
-                  </button>
-                </form>
+                  <select value={equipmentCategory} onChange={(event) => setEquipmentCategory(event.target.value)}>{EQUIPMENT_CATEGORIES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select>
+                  <label><span>Max kg</span><input type="number" min="0" step="0.5" value={equipmentMaxLoad} onChange={(event) => setEquipmentMaxLoad(event.target.value)} /></label>
+                  <label><span>Cantidad</span><select value={equipmentQuantity} onChange={(event) => setEquipmentQuantity(event.target.value)}>{[1, 2, 3, 4, 5, 6].map((value) => <option key={value}>{value}</option>)}</select></label>
+                  <button type="button" className="nash-primary-action" onClick={handleAddEquipment} disabled={savingEquipment}>{savingEquipment ? 'Guardando...' : 'Agregar'}</button>
+                </div>
+              </section>
+            )}
 
-                {latestMeasurement && (
-                  <div className="rounded-lg border border-[var(--nash-border)] bg-[var(--nash-bg)] p-4 text-sm space-y-2">
-                    <p className="font-medium">Ultima medicion ({formatDate(latestMeasurement.taken_on)})</p>
-                    <p className="text-[var(--nash-text-muted)]">
-                      Peso {latestMeasurement.weight_kg ?? '-'} kg · Cintura {latestMeasurement.waist_cm ?? '-'} cm · Brazo {latestMeasurement.arm_relaxed_cm ?? '-'} cm · Muslo {latestMeasurement.thigh_cm ?? '-'} cm
-                    </p>
-                    {dashboard?.measurement_change && Object.keys(dashboard.measurement_change).length > 0 && (
-                      <p className="text-[var(--nash-text-muted)]">
-                        Cambios vs previa: {Object.entries(dashboard.measurement_change).map(([key, value]) => `${key}: ${value > 0 ? '+' : ''}${value}`).join(' · ')}
-                      </p>
-                    )}
-                  </div>
-                )}
+            {!loading && activeSection === 'progress' && (
+              <section className="nash-body-workspace nash-progress-workspace">
+                <div className="nash-progress-voice">
+                  <input type="date" value={measurementDate} onChange={(event) => setMeasurementDate(event.target.value)} aria-label="Fecha de medicion" />
+                </div>
 
-                <div className="space-y-2">
-                  <p className="text-sm font-medium">PRs recientes</p>
-                  {(dashboard?.records || []).length === 0 && (
-                    <p className="text-xs text-[var(--nash-text-muted)]">Todavia no hay PRs guardados.</p>
-                  )}
+                <div className="nash-measurement-cards">
+                  {MEASUREMENTS.map((measurement) => {
+                    const current = latestMeasurement?.[measurement.key];
+                    const change = dashboard?.measurement_change[measurement.key];
+                    return (
+                      <article key={measurement.key}>
+                        <span>{measurement.label}</span>
+                        <strong>{current ?? '-'}<small>{current != null ? measurement.unit : ''}</small></strong>
+                        {change != null && <i className={change > 0 ? 'is-up' : change < 0 ? 'is-down' : ''}>{change > 0 ? '+' : ''}{change}</i>}
+                        <label>
+                          <input type="number" min="0" step="0.1" value={measurementInputs[measurement.key]} onChange={(event) => setMeasurementInputs((currentInputs) => ({ ...currentInputs, [measurement.key]: event.target.value }))} aria-label={`Nueva medida: ${measurement.label}`} />
+                          <span>{measurement.unit}</span>
+                        </label>
+                      </article>
+                    );
+                  })}
+                </div>
+                <button type="button" className="nash-primary-action" onClick={handleSaveMeasurement} disabled={savingMeasurement}>{savingMeasurement ? 'Guardando...' : 'Guardar medidas'}</button>
+
+                <details className="nash-compact-details nash-measurement-guide">
+                  <summary>Como medirme</summary>
+                  <p>{dashboard?.measurement_protocol.timing.best_moment}</p>
+                  {dashboard?.measurement_protocol.rules.map((rule) => <p key={rule}>{rule}</p>)}
+                  <div>{dashboard?.measurement_protocol.sites.map((site) => <article key={site.code}><strong>{site.label}</strong><span>{site.how}</span></article>)}</div>
+                </details>
+
+                <div className="nash-pr-grid">
+                  <h2>PRs</h2>
+                  {(dashboard?.records || []).length === 0 && <p className="nash-empty-line">Aun no hay PRs.</p>}
                   {(dashboard?.records || []).map((record) => (
-                    <div key={record.id} className="rounded-lg border border-[var(--nash-border)] bg-[var(--nash-bg)] p-3">
-                      <div className="flex items-center justify-between text-sm">
-                        <span className="font-medium">{record.exercise_name}</span>
-                        <span className="text-xs text-[var(--nash-text-muted)]">{formatDateTime(record.achieved_at)}</span>
-                      </div>
-                      <p className="text-xs text-[var(--nash-text-muted)] mt-1">
-                        {record.weight_kg > 0 ? `${record.weight_kg} kg x ${record.reps}` : `${record.reps} reps`} · {record.metric_type}
-                        {record.estimated_1rm ? ` · e1RM ${record.estimated_1rm}` : ''}
-                      </p>
-                    </div>
+                    <article key={record.id}>
+                      <span>{formatDateTime(record.achieved_at)}</span>
+                      <h3>{record.exercise_name}</h3>
+                      <strong>{record.weight_kg > 0 ? `${record.weight_kg} kg x ${record.reps}` : `${record.reps} reps`}</strong>
+                    </article>
                   ))}
                 </div>
               </section>
-            </div>
+            )}
 
-            <section className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded-xl p-5 space-y-4">
-              <div>
-                <h3 className="font-semibold text-[var(--nash-text)]">Historial reciente</h3>
-                <p className="text-xs text-[var(--nash-text-muted)]">
-                  Esto es lo que Nash podra leer junto con tus diarios para entender adherencia, fatiga y patrones.
-                </p>
-              </div>
-              {(dashboard?.recent_sessions || []).length === 0 && (
-                <p className="text-xs text-[var(--nash-text-muted)]">Aun no registras entrenamientos.</p>
-              )}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                {(dashboard?.recent_sessions || []).map((session) => (
-                  <div key={session.id} className="rounded-lg border border-[var(--nash-border)] bg-[var(--nash-bg)] p-4 space-y-2">
-                    <div className="flex items-center justify-between gap-3">
-                      <p className="font-medium text-sm">{formatDate(session.date)}</p>
-                      <p className="text-xs text-[var(--nash-text-muted)]">
-                        {session.level} · {session.actual_location || session.planned_location || 'n/a'} · {session.focus_code || 'sin foco'}
-                      </p>
-                    </div>
-                    <p className="text-xs text-[var(--nash-text-muted)]">
-                      Energia {session.energy_level ?? '-'} · RPE {session.session_rpe ?? '-'} · {session.duration_min ?? '-'} min
-                    </p>
-                    {session.exercise_logs.length > 0 && (
-                      <div className="text-xs text-[var(--nash-text-muted)] space-y-1">
-                        {session.exercise_logs.slice(0, 4).map((log) => (
-                          <p key={`${session.id}-${log.exercise_name}`}>{log.exercise_name}: {log.hard_sets ?? 0} hard sets</p>
-                        ))}
-                      </div>
-                    )}
-                    <p className="text-sm">{session.notes || 'Sin notas'}</p>
-                  </div>
-                ))}
-              </div>
-            </section>
-          </>
-        )}
+            {!loading && activeSection === 'history' && (
+              <section className="nash-body-workspace nash-workout-archive">
+                {(dashboard?.recent_sessions || []).length === 0 && <div className="nash-empty-state">Tu primera sesion aparecera aqui.</div>}
+                {(dashboard?.recent_sessions || []).map((session) => <WorkoutEntry key={session.id} session={session} />)}
+              </section>
+            )}
+          </main>
+        </div>
       </div>
 
-      {discoveryMode && (
+      {showDiscovery && (
         <ModuleDiscovery
-          module={discoveryMode}
-          title={discoveryMode === 'nutrition' ? 'Descubrimiento de Nutricion' : 'Descubrimiento de Ejercicio'}
-          subtitle={
-            discoveryMode === 'nutrition'
-              ? 'Define metas de proteina, peso y habitos alimenticios.'
-              : 'Configura nivel, equipo, adherencia y plan minimo/optimo.'
-          }
-          onClose={() => {
-            setDiscoveryMode(null);
-            loadData();
-          }}
-          onProfileUpdated={loadData}
+          module="exercise"
+          title="Hablar sobre Cuerpo"
+          subtitle="Equipo, energia, barreras, preferencias o cambios."
+          onClose={() => { setShowDiscovery(false); void loadData(); }}
+          onProfileUpdated={() => loadData()}
         />
       )}
     </>

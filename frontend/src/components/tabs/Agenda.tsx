@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useAudioRecorder } from '../../hooks/useAudioRecorder';
+import { useCallback, useEffect, useState, type CSSProperties } from 'react';
+import { useCaptureTarget, useDataRefresh } from '../../hooks/captureContext';
+import { captureRoutes } from '../../lib/captureRoutes';
 import {
   approveCalendarSuggestion,
   dismissCalendarSuggestion,
@@ -10,10 +11,12 @@ import {
   updateSchedulePreferences,
   type CalendarDashboard,
   type CalendarItem,
+  type CalendarRecurrence,
   type CalendarSuggestion,
 } from '../../api';
 
 const DAY_LABELS = ['Lun', 'Mar', 'Mie', 'Jue', 'Vie', 'Sab', 'Dom'];
+const GRID_PX_PER_MINUTE = 1.8;
 const SOURCE_LABELS: Record<string, string> = {
   direct: 'Directo',
   diary: 'Diario',
@@ -24,12 +27,47 @@ const SOURCE_LABELS: Record<string, string> = {
   system: 'Nash',
 };
 const SOURCE_STYLES: Record<string, string> = {
-  direct: 'border-l-[var(--nash-brick)] bg-[var(--nash-brick-soft)]',
-  diary: 'border-l-[var(--nash-wine)] bg-[var(--nash-wine-soft)]',
-  goal: 'border-l-[var(--nash-prussian)] bg-[var(--nash-prussian-soft)]',
-  exercise: 'border-l-[var(--nash-teal)] bg-[var(--nash-teal-soft)]',
-  finance: 'border-l-[var(--nash-success)] bg-emerald-50',
+  direct: 'border-[#ec9f72] bg-[var(--nash-warning-soft)]',
+  diary: 'border-[var(--nash-lilac)] bg-[var(--nash-lilac-soft)]',
+  goal: 'border-[#77a9dd] bg-[var(--nash-prussian-soft)]',
+  exercise: 'border-[var(--nash-lime)] bg-[var(--nash-lime-soft)]',
+  nutrition: 'border-[#e4b957] bg-[var(--nash-warning-soft)]',
+  finance: 'border-[#d38da7] bg-[var(--nash-error-soft)]',
+  system: 'border-[#9a9a94] bg-[var(--nash-surface-2)]',
 };
+
+const RECURRENCE_OPTIONS = [
+  { value: 'once', label: 'Una vez' },
+  { value: 'daily', label: 'Diaria' },
+  { value: 'weekdays', label: 'L-V' },
+  { value: 'weekly1', label: '1x/sem' },
+  { value: 'weekly2', label: '2x/sem' },
+  { value: 'weekly3', label: '3x/sem' },
+  { value: 'weekly4', label: '4x/sem' },
+  { value: 'biweekly', label: 'Cada 2 sem' },
+  { value: 'monthly', label: 'Mensual' },
+] as const;
+
+type CadenceKey = (typeof RECURRENCE_OPTIONS)[number]['value'];
+type AgendaPanel = 'decisions' | 'settings' | null;
+
+interface SuggestionDraft {
+  title: string;
+  date: string;
+  time: string;
+  duration: string;
+  cadence: CadenceKey;
+}
+
+interface PositionedItem {
+  item: CalendarItem;
+  top: number;
+  height: number;
+  lane: number;
+  lanes: number;
+  startsAt: number;
+  endsAt: number;
+}
 
 function localDate(value: string): Date {
   return new Date(`${value.slice(0, 10)}T12:00:00`);
@@ -55,6 +93,22 @@ function mondayOfCurrentWeek(): string {
   return isoDate(today);
 }
 
+function timeToMinutes(value?: string | null): number {
+  const match = String(value || '').match(/(\d{2}):(\d{2})$/);
+  if (!match) return 0;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+function itemTimeToMinutes(value?: string | null): number {
+  return value ? timeToMinutes(value.slice(11, 16)) : 0;
+}
+
+function minutesToLabel(value: number): string {
+  const hours = Math.floor(value / 60);
+  const minutes = value % 60;
+  return `${hours}:${String(minutes).padStart(2, '0')}`;
+}
+
 function formatTime(value?: string | null): string {
   return value?.slice(11, 16) || 'Sin hora';
 }
@@ -62,14 +116,73 @@ function formatTime(value?: string | null): string {
 function durationLabel(item: CalendarItem): string {
   if (!item.start_at || !item.end_at) return '';
   const minutes = Math.round((new Date(item.end_at).getTime() - new Date(item.start_at).getTime()) / 60000);
-  return minutes > 0 ? `${minutes} min` : '';
+  return minutes > 0 ? `${minutes}m` : '';
 }
 
-interface SuggestionDraft {
-  title: string;
-  date: string;
-  time: string;
-  duration: string;
+function cadenceToRecurrence(value: CadenceKey): CalendarRecurrence | null {
+  if (value === 'once') return null;
+  if (value === 'daily') return { frequency: 'daily', interval: 1, days_of_week: [] };
+  if (value === 'weekdays') return { frequency: 'weekly', interval: 1, days_of_week: [0, 1, 2, 3, 4], times_per_week: 5 };
+  if (value === 'biweekly') return { frequency: 'weekly', interval: 2, days_of_week: [], times_per_week: 1 };
+  if (value === 'monthly') return { frequency: 'monthly', interval: 1, days_of_week: [] };
+  const count = Number(value.replace('weekly', '')) || 1;
+  return { frequency: 'weekly', interval: 1, days_of_week: [], times_per_week: count };
+}
+
+function recurrenceToCadence(recurrence?: CalendarRecurrence | null): CadenceKey {
+  if (!recurrence) return 'once';
+  if (recurrence.frequency === 'daily') return 'daily';
+  if (recurrence.frequency === 'monthly') return 'monthly';
+  if (recurrence.frequency === 'weekly') {
+    if ((recurrence.interval || 1) === 2) return 'biweekly';
+    const days = recurrence.days_of_week || [];
+    if (days.length === 5 && [0, 1, 2, 3, 4].every((day) => days.includes(day))) return 'weekdays';
+    const count = Math.max(1, Math.min(4, recurrence.times_per_week || days.length || 1));
+    return `weekly${count}` as CadenceKey;
+  }
+  return 'once';
+}
+
+function recurrenceLabel(recurrence?: CalendarRecurrence | null): string {
+  const key = recurrenceToCadence(recurrence);
+  return RECURRENCE_OPTIONS.find((option) => option.value === key)?.label || 'Una vez';
+}
+
+function layoutDayItems(items: CalendarItem[], dayStart: number, dayEnd: number): PositionedItem[] {
+  const positioned = items
+    .filter((item) => item.start_at)
+    .map((item) => {
+      const startsAt = itemTimeToMinutes(item.start_at);
+      const rawEnd = item.end_at ? itemTimeToMinutes(item.end_at) : startsAt + 30;
+      const endsAt = Math.max(startsAt + 5, rawEnd);
+      return { item, startsAt, endsAt };
+    })
+    .filter((event) => event.endsAt > dayStart && event.startsAt < dayEnd)
+    .sort((a, b) => a.startsAt - b.startsAt || b.endsAt - a.endsAt);
+
+  const lanes: Array<Array<{ startsAt: number; endsAt: number }>> = [];
+  const withLanes = positioned.map((event) => {
+    let lane = lanes.findIndex((entries) => entries.every((entry) => entry.endsAt <= event.startsAt || entry.startsAt >= event.endsAt));
+    if (lane === -1) {
+      lane = lanes.length;
+      lanes.push([]);
+    }
+    lanes[lane].push(event);
+    return { ...event, lane };
+  });
+
+  return withLanes.map((event) => {
+    const overlapping = withLanes.filter((candidate) => candidate.startsAt < event.endsAt && candidate.endsAt > event.startsAt);
+    const laneCount = Math.max(1, ...overlapping.map((candidate) => candidate.lane + 1));
+    const visibleStart = Math.max(dayStart, event.startsAt);
+    const visibleEnd = Math.min(dayEnd, event.endsAt);
+    return {
+      ...event,
+      top: (visibleStart - dayStart) * GRID_PX_PER_MINUTE,
+      height: Math.max(44, (visibleEnd - visibleStart) * GRID_PX_PER_MINUTE),
+      lanes: laneCount,
+    };
+  });
 }
 
 export function Agenda() {
@@ -80,12 +193,12 @@ export function Agenda() {
   const [command, setCommand] = useState('');
   const [resultMessage, setResultMessage] = useState('');
   const [error, setError] = useState('');
+  const [activePanel, setActivePanel] = useState<AgendaPanel>(null);
   const [editingSuggestion, setEditingSuggestion] = useState<number | null>(null);
-  const [suggestionDraft, setSuggestionDraft] = useState<SuggestionDraft>({ title: '', date: '', time: '', duration: '30' });
+  const [suggestionDraft, setSuggestionDraft] = useState<SuggestionDraft>({ title: '', date: '', time: '', duration: '30', cadence: 'once' });
+  const [approvalCadence, setApprovalCadence] = useState<Record<number, CadenceKey>>({});
   const [editingItem, setEditingItem] = useState<number | null>(null);
   const [itemStart, setItemStart] = useState('');
-  const [showSettings, setShowSettings] = useState(false);
-  const { isRecording, duration, startRecording, stopRecording, error: recorderError } = useAudioRecorder();
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
@@ -105,6 +218,20 @@ export function Agenda() {
     void loadDashboard();
   }, [loadDashboard]);
 
+  useEffect(() => {
+    if (!activePanel && editingItem === null) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setActivePanel(null);
+        setEditingItem(null);
+      }
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [activePanel, editingItem]);
+
+  useCaptureTarget(captureRoutes.agenda, async (result: Awaited<ReturnType<typeof submitCalendarInput>>) => { setResultMessage(result.message || 'Agenda actualizada.'); await loadDashboard(); });
+  useDataRefresh(loadDashboard);
   const runCommand = async (audio?: Blob) => {
     if ((!command.trim() && !audio) || busy) return;
     setBusy(true);
@@ -123,16 +250,6 @@ export function Agenda() {
     }
   };
 
-  const handleAudio = async () => {
-    if (busy) return;
-    if (!isRecording) {
-      await startRecording();
-      return;
-    }
-    const recording = await stopRecording();
-    await runCommand(recording.blob);
-  };
-
   const beginSuggestionEdit = (suggestion: CalendarSuggestion) => {
     setEditingSuggestion(suggestion.id);
     setSuggestionDraft({
@@ -140,6 +257,7 @@ export function Agenda() {
       date: suggestion.proposed_start_at?.slice(0, 10) || dashboard?.today || '',
       time: suggestion.proposed_start_at?.slice(11, 16) || '',
       duration: String(suggestion.duration_min || 30),
+      cadence: approvalCadence[suggestion.id] || recurrenceToCadence(suggestion.recurrence),
     });
   };
 
@@ -147,19 +265,31 @@ export function Agenda() {
     setBusy(true);
     setError('');
     try {
-      const start = edited && suggestionDraft.date && suggestionDraft.time
-        ? `${suggestionDraft.date}T${suggestionDraft.time}`
-        : suggestion.proposed_start_at || undefined;
-      const response = await approveCalendarSuggestion(suggestion.id, edited ? {
-        title: suggestionDraft.title.trim() || suggestion.title,
+      const cadence = edited
+        ? suggestionDraft.cadence
+        : approvalCadence[suggestion.id] || recurrenceToCadence(suggestion.recurrence);
+      const recurrence = cadenceToRecurrence(cadence);
+      const dateValue = edited ? suggestionDraft.date : suggestion.proposed_start_at?.slice(0, 10);
+      const timeValue = edited ? suggestionDraft.time : suggestion.proposed_start_at?.slice(11, 16);
+      const start = dateValue && timeValue ? `${dateValue}T${timeValue}` : suggestion.proposed_start_at || undefined;
+      const title = edited ? suggestionDraft.title.trim() || suggestion.title : suggestion.title;
+      const response = await approveCalendarSuggestion(suggestion.id, {
+        title,
+        proposal_type: recurrence ? 'create_series' : 'create_item',
+        recurrence,
         proposed_start_at: start,
-        duration_min: Number(suggestionDraft.duration) || 30,
-        first_date: suggestionDraft.date || undefined,
-        preferred_time: suggestionDraft.time || undefined,
-      } : {});
+        duration_min: edited ? Number(suggestionDraft.duration) || 30 : suggestion.duration_min || 30,
+        first_date: dateValue || dashboard?.today,
+        preferred_time: timeValue || undefined,
+      });
       if (!response.ok) throw new Error(response.error || 'No se pudo aprobar.');
       setEditingSuggestion(null);
-      setResultMessage(`Aprobado: ${suggestionDraft.title || suggestion.title}`);
+      setApprovalCadence((current) => {
+        const next = { ...current };
+        delete next[suggestion.id];
+        return next;
+      });
+      setResultMessage(`Aprobado: ${title} (${recurrenceLabel(recurrence)})`);
       await loadDashboard();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo aprobar.');
@@ -183,6 +313,11 @@ export function Agenda() {
     const nextStatus = item.status === 'completed' ? 'planned' : 'completed';
     await patchCalendarItem(item.id, { status: nextStatus, reason: 'Cambio rapido desde Agenda.' });
     await loadDashboard();
+  };
+
+  const beginItemEdit = (item: CalendarItem) => {
+    setEditingItem(item.id);
+    setItemStart(item.start_at?.slice(0, 16) || '');
   };
 
   const saveItemStart = async (item: CalendarItem) => {
@@ -213,187 +348,287 @@ export function Agenda() {
     }
   };
 
+  const savePreferences = async () => {
+    if (!dashboard) return;
+    setBusy(true);
+    try {
+      await updateSchedulePreferences(dashboard.preferences);
+      setResultMessage('Limites actualizados.');
+      setActivePanel(null);
+      await loadDashboard();
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (loading && !dashboard) {
     return <div className="p-10 text-[var(--nash-text-muted)]">Armando tu semana...</div>;
   }
 
   const days = Array.from({ length: 7 }, (_, index) => addDays(weekStart, index));
   const weekTitle = `${localDate(weekStart).toLocaleDateString('es-PE', { day: 'numeric', month: 'short' })} - ${localDate(addDays(weekStart, 6)).toLocaleDateString('es-PE', { day: 'numeric', month: 'short', year: 'numeric' })}`;
+  const dayStart = timeToMinutes(dashboard?.preferences.day_start_time || '08:00');
+  const configuredEnd = timeToMinutes(dashboard?.preferences.day_end_time || '23:00');
+  const dayEnd = configuredEnd > dayStart ? configuredEnd : dayStart + 60;
+  const totalMinutes = dayEnd - dayStart;
+  const gridHeight = totalMinutes * GRID_PX_PER_MINUTE;
+  const timeMarks = Array.from({ length: Math.floor(totalMinutes / 30) + 1 }, (_, index) => dayStart + index * 30)
+    .filter((minutes, index) => index === 0 || minutes % 60 === 0 || minutes === dayEnd);
+  const seriesById = new Map((dashboard?.series || []).map((series) => [series.id, series]));
+  const selectedItem = dashboard?.items.find((item) => item.id === editingItem) || null;
 
   return (
-    <div className="max-w-[1500px] mx-auto px-4 md:px-6 py-6 space-y-6">
-      <section className="relative overflow-hidden rounded-3xl bg-[var(--nash-prussian)] text-white p-6 md:p-8 shadow-lg">
-        <div className="absolute -right-16 -top-20 h-64 w-64 rounded-full border-[40px] border-white/5" />
-        <div className="relative grid lg:grid-cols-[1fr_1.35fr] gap-8 items-end">
-          <div>
-            <p className="text-sm uppercase tracking-[0.22em] text-white/60 mb-3">Agenda viva</p>
-            <h1 className="text-3xl md:text-4xl font-semibold leading-tight">Lo importante necesita tiempo real.</h1>
-            <p className="mt-3 text-white/70 max-w-xl">Dile a Nash que aparecio, que cambio o que parte necesita reorganizar. Las ideas detectadas en el diario esperan tu permiso.</p>
-          </div>
-          <div>
-            <form onSubmit={(event) => { event.preventDefault(); void runCommand(); }} className="flex flex-col sm:flex-row gap-3">
+    <div className="nash-agenda-page">
+      <header className="nash-module-header nash-module-header--agenda">
+        <div className="nash-agenda-title">
+
+          <h1>Agenda</h1>
+        </div>
+        <div className="nash-agenda-input-zone">
+          <details className="agenda-text-input"><summary>Escribir un cambio</summary><form onSubmit={(event) => { event.preventDefault(); void runCommand(); }}>
               <input
                 value={command}
                 onChange={(event) => setCommand(event.target.value)}
-                placeholder="Ej: mañana salgo con Luis a las 7, mueve el video al viernes"
-                className="flex-1 rounded-2xl border border-white/15 bg-white/10 px-5 py-4 text-white placeholder:text-white/45 outline-none focus:border-white/50"
+                placeholder="Qué apareció o qué debe moverse"
                 disabled={busy}
               />
-              <button type="submit" disabled={busy || !command.trim()} className="rounded-2xl bg-[var(--nash-brick)] px-6 py-4 font-semibold disabled:opacity-40 cursor-pointer">Aplicar</button>
-              <button
-                type="button"
-                onClick={() => void handleAudio()}
-                disabled={busy}
-                className={`rounded-2xl px-5 py-4 font-semibold border cursor-pointer ${isRecording ? 'bg-red-500 border-red-300 animate-pulse' : 'bg-white/10 border-white/20 hover:bg-white/20'}`}
-              >
-                {isRecording ? `Detener ${duration}s` : 'Hablar'}
-              </button>
-            </form>
-            <p className="mt-3 min-h-5 text-sm text-white/65">{busy ? 'Interpretando y revisando espacios...' : resultMessage || recorderError || ''}</p>
-          </div>
+              <button type="submit" disabled={busy || !command.trim()}>Aplicar</button>
+            </form></details>
+          <p className="nash-agenda-status">{busy ? 'Buscando espacio...' : resultMessage || ''}</p>
         </div>
-      </section>
+      </header>
 
       {error && <div className="rounded-2xl border border-red-200 bg-red-50 px-5 py-4 text-[var(--nash-error)]">{error}</div>}
 
-      <section className="grid lg:grid-cols-[minmax(0,1fr)_360px] gap-6">
-        <div className="space-y-4 min-w-0">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <button onClick={() => setWeekStart(addDays(weekStart, -7))} className="rounded-xl border border-[var(--nash-border)] bg-white px-4 py-2 cursor-pointer">Anterior</button>
-              <button onClick={() => setWeekStart(mondayOfCurrentWeek())} className="rounded-xl border border-[var(--nash-border)] bg-white px-4 py-2 cursor-pointer">Hoy</button>
-              <button onClick={() => setWeekStart(addDays(weekStart, 7))} className="rounded-xl border border-[var(--nash-border)] bg-white px-4 py-2 cursor-pointer">Siguiente</button>
-            </div>
-            <div className="text-right">
-              <h2 className="text-xl font-semibold text-[var(--nash-prussian)]">{weekTitle}</h2>
-              <p className="text-sm text-[var(--nash-text-muted)]">{dashboard?.health.planned_count || 0} bloques, {dashboard?.health.goal_aligned_count || 0} conectados a metas</p>
-            </div>
+      <section className="nash-agenda-week">
+        <div className="nash-agenda-toolbar">
+          <div className="nash-agenda-week-nav">
+            <button onClick={() => setWeekStart(addDays(weekStart, -7))} aria-label="Semana anterior">←</button>
+            <button onClick={() => setWeekStart(mondayOfCurrentWeek())}>Hoy</button>
+            <button onClick={() => setWeekStart(addDays(weekStart, 7))} aria-label="Semana siguiente">→</button>
           </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-7 gap-3">
-            {days.map((day, index) => {
-              const items = dashboard?.items.filter((item) => item.start_at?.slice(0, 10) === day) || [];
-              const isToday = dashboard?.today === day;
-              const overloaded = dashboard?.health.overloaded_days.includes(day);
-              return (
-                <article key={day} className={`min-h-56 rounded-2xl border bg-white p-3 ${isToday ? 'border-[var(--nash-brick)] shadow-md' : 'border-[var(--nash-border)]'}`}>
-                  <header className="flex items-center justify-between mb-3">
-                    <div>
-                      <p className="text-xs uppercase tracking-wider text-[var(--nash-text-muted)]">{DAY_LABELS[index]}</p>
-                      <p className={`text-2xl font-semibold ${isToday ? 'text-[var(--nash-brick)]' : 'text-[var(--nash-prussian)]'}`}>{localDate(day).getDate()}</p>
-                    </div>
-                    <span className={`text-xs ${overloaded ? 'text-[var(--nash-error)]' : 'text-[var(--nash-text-muted)]'}`}>{dashboard?.health.minutes_by_day[day] || 0}m</span>
-                  </header>
-                  <div className="space-y-2">
-                    {items.map((item) => (
-                      <div key={item.id} className={`rounded-xl border-l-4 p-3 ${SOURCE_STYLES[item.source_kind] || 'border-l-slate-400 bg-slate-50'} ${item.status === 'completed' ? 'opacity-50' : ''} ${dashboard?.health.conflict_item_ids?.includes(item.id) ? 'ring-2 ring-red-300' : ''}`}>
-                        <button onClick={() => void completeItem(item)} className="w-full text-left cursor-pointer">
-                          <p className="text-xs font-semibold text-[var(--nash-text-muted)]">{formatTime(item.start_at)} {durationLabel(item) && `· ${durationLabel(item)}`}</p>
-                          <p className={`mt-1 text-sm font-semibold leading-snug ${item.status === 'completed' ? 'line-through' : ''}`}>{item.title}</p>
-                          <p className="mt-1 text-[11px] text-[var(--nash-text-muted)]">{SOURCE_LABELS[item.source_kind] || item.source_kind} · {item.flexibility === 'fixed' ? 'fijo' : 'movible'}</p>
-                          {dashboard?.health.conflict_item_ids?.includes(item.id) && <p className="mt-1 text-[11px] font-semibold text-[var(--nash-error)]">Se cruza con otro bloque</p>}
-                        </button>
-                        {editingItem === item.id ? (
-                          <div className="mt-2 space-y-2">
-                            <input type="datetime-local" value={itemStart} onChange={(event) => setItemStart(event.target.value)} className="w-full rounded-lg border border-[var(--nash-border)] px-2 py-1 text-xs" />
-                            <div className="flex gap-2">
-                              <button onClick={() => void saveItemStart(item)} className="text-xs font-semibold text-[var(--nash-teal)] cursor-pointer">Guardar</button>
-                              <button onClick={() => setEditingItem(null)} className="text-xs text-[var(--nash-text-muted)] cursor-pointer">Cancelar</button>
-                            </div>
-                          </div>
-                        ) : (
-                          <button onClick={() => { setEditingItem(item.id); setItemStart(item.start_at?.slice(0, 16) || ''); }} className="mt-2 text-[11px] text-[var(--nash-text-muted)] hover:text-[var(--nash-text)] cursor-pointer">Editar hora</button>
-                        )}
-                      </div>
-                    ))}
-                    {!items.length && <p className="pt-8 text-center text-xs text-[var(--nash-text-muted)]">Espacio abierto</p>}
-                  </div>
-                </article>
-              );
-            })}
+          <div className="nash-agenda-week-title">
+            <h2>{weekTitle}</h2>
+            <p>{dashboard?.health.planned_count || 0} bloques · {dashboard?.health.goal_aligned_count || 0} con meta</p>
           </div>
-
-          {!!dashboard?.unscheduled.length && (
-            <section className="rounded-2xl border border-dashed border-[var(--nash-border)] bg-white/60 p-5">
-              <h3 className="font-semibold text-[var(--nash-prussian)]">Sin hora todavia</h3>
-              <div className="mt-3 flex flex-wrap gap-2">
-                {dashboard.unscheduled.map((item) => <span key={item.id} className="rounded-full bg-white border border-[var(--nash-border)] px-3 py-2 text-sm">{item.title}</span>)}
-              </div>
-            </section>
-          )}
+          <div className="nash-agenda-tools">
+            <button onClick={() => setActivePanel('decisions')} className="is-decisions">
+              Decisiones {dashboard?.suggestions.length ? `(${dashboard.suggestions.length})` : ''}
+            </button>
+            <button onClick={() => setActivePanel('settings')}>Limites</button>
+          </div>
         </div>
 
-        <aside className="space-y-5">
-          <section className="rounded-3xl border border-[var(--nash-border)] bg-white p-5 shadow-sm">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-xs uppercase tracking-[0.18em] text-[var(--nash-wine)]">Bandeja de decisiones</p>
-                <h2 className="mt-1 text-xl font-semibold text-[var(--nash-prussian)]">{dashboard?.suggestions.length || 0} sugerencias</h2>
-              </div>
-              <button onClick={() => void syncEngines()} disabled={busy} className="text-xs text-[var(--nash-teal)] cursor-pointer disabled:opacity-40">Revisar motores</button>
-            </div>
-            <p className="mt-2 text-sm text-[var(--nash-text-muted)]">Nada entra a tu agenda desde el diario o los otros motores sin que lo veas aqui.</p>
-            <div className="mt-4 space-y-3 max-h-[650px] overflow-y-auto pr-1">
-              {dashboard?.suggestions.map((suggestion) => (
-                <article key={suggestion.id} className="rounded-2xl border border-[var(--nash-border)] bg-[var(--nash-bg)] p-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-[var(--nash-wine)]">{SOURCE_LABELS[suggestion.source_kind] || suggestion.source_kind}</span>
-                    <span className="text-xs text-[var(--nash-text-muted)]">{suggestion.recurrence ? 'Recurrente' : formatTime(suggestion.proposed_start_at)}</span>
+        <div className="nash-agenda-calendar max-h-[760px] overflow-auto">
+          <div className="min-w-[1496px]">
+            <div className="sticky top-0 z-30 grid grid-cols-[96px_repeat(7,minmax(0,1fr))] border-b border-[var(--nash-border)] bg-[var(--nash-glass)] backdrop-blur-xl">
+              <div className="sticky left-0 z-40 grid place-items-center border-r border-[var(--nash-border)] bg-[var(--nash-surface)] text-lg text-[var(--nash-text-muted)]">GMT-5</div>
+              {days.map((day, index) => {
+                const isToday = dashboard?.today === day;
+                return (
+                  <div key={day} className={`border-r border-[var(--nash-border)] px-2 py-3 text-center last:border-r-0 ${isToday ? 'bg-[var(--nash-lime-soft)]' : ''}`}>
+                    <p className="text-lg uppercase tracking-[0.12em] text-[var(--nash-text-muted)]">{DAY_LABELS[index]}</p>
+                    <p className={`mt-1 text-lg ${isToday ? 'text-[var(--nash-teal)]' : 'text-[var(--nash-text)]'}`}>{localDate(day).getDate()}</p>
+                    <p className="text-lg text-[var(--nash-text-muted)]">{dashboard?.health.minutes_by_day[day] || 0}m</p>
                   </div>
-                  {editingSuggestion === suggestion.id ? (
-                    <div className="mt-3 space-y-2">
-                      <input value={suggestionDraft.title} onChange={(event) => setSuggestionDraft((draft) => ({ ...draft, title: event.target.value }))} className="w-full rounded-xl border border-[var(--nash-border)] bg-white px-3 py-2 text-sm" />
-                      <div className="grid grid-cols-2 gap-2">
-                        <input type="date" value={suggestionDraft.date} onChange={(event) => setSuggestionDraft((draft) => ({ ...draft, date: event.target.value }))} className="rounded-xl border border-[var(--nash-border)] bg-white px-3 py-2 text-sm" />
-                        <input type="time" value={suggestionDraft.time} onChange={(event) => setSuggestionDraft((draft) => ({ ...draft, time: event.target.value }))} className="rounded-xl border border-[var(--nash-border)] bg-white px-3 py-2 text-sm" />
-                      </div>
-                      <input type="number" min="5" step="5" value={suggestionDraft.duration} onChange={(event) => setSuggestionDraft((draft) => ({ ...draft, duration: event.target.value }))} className="w-full rounded-xl border border-[var(--nash-border)] bg-white px-3 py-2 text-sm" placeholder="Duracion en minutos" />
-                      <div className="flex gap-2 pt-1">
-                        <button onClick={() => void approveSuggestion(suggestion, true)} className="flex-1 rounded-xl bg-[var(--nash-teal)] px-3 py-2 text-sm font-semibold text-white cursor-pointer">Guardar y aprobar</button>
-                        <button onClick={() => setEditingSuggestion(null)} className="px-2 text-sm text-[var(--nash-text-muted)] cursor-pointer">Cerrar</button>
-                      </div>
-                    </div>
-                  ) : (
-                    <>
-                      <h3 className="mt-3 font-semibold leading-snug">{suggestion.title}</h3>
-                      {suggestion.description && <p className="mt-1 text-sm text-[var(--nash-text-muted)] line-clamp-3">{suggestion.description}</p>}
-                      <p className="mt-2 text-xs text-[var(--nash-text-muted)]">{suggestion.duration_min || 30} min · prioridad {suggestion.priority}</p>
-                      {suggestion.rationale && <p className="mt-2 text-xs italic text-[var(--nash-text-muted)]">{suggestion.rationale}</p>}
-                      <div className="mt-3 grid grid-cols-3 gap-2">
-                        <button onClick={() => void approveSuggestion(suggestion)} disabled={busy} className="rounded-xl bg-[var(--nash-success)] px-2 py-2 text-xs font-semibold text-white cursor-pointer">Aprobar</button>
-                        <button onClick={() => beginSuggestionEdit(suggestion)} className="rounded-xl border border-[var(--nash-border)] bg-white px-2 py-2 text-xs font-semibold cursor-pointer">Editar</button>
-                        <button onClick={() => void dismissSuggestion(suggestion)} disabled={busy} className="rounded-xl px-2 py-2 text-xs text-[var(--nash-error)] cursor-pointer">Eliminar</button>
-                      </div>
-                    </>
-                  )}
-                </article>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-[96px_repeat(7,minmax(0,1fr))]" style={{ height: gridHeight }}>
+              <div className="sticky left-0 z-20 border-r border-[var(--nash-border)] bg-[var(--nash-surface)]">
+                {timeMarks.map((minutes) => (
+                  <span key={minutes} className="absolute right-2 -translate-y-1/2 text-lg text-[var(--nash-text-muted)]" style={{ top: (minutes - dayStart) * GRID_PX_PER_MINUTE }}>
+                    {minutesToLabel(minutes)}
+                  </span>
+                ))}
+              </div>
+
+              {days.map((day) => {
+                const items = dashboard?.items.filter((item) => item.start_at?.slice(0, 10) === day) || [];
+                const positioned = layoutDayItems(items, dayStart, dayEnd);
+                const isToday = dashboard?.today === day;
+                return (
+                  <div
+                    key={day}
+                    className={`relative border-r border-[var(--nash-border)] last:border-r-0 ${isToday ? 'bg-[rgba(169,245,75,0.035)]' : ''}`}
+                    style={{
+                      backgroundImage: `repeating-linear-gradient(to bottom, transparent 0, transparent ${30 * GRID_PX_PER_MINUTE - 1}px, var(--nash-border) ${30 * GRID_PX_PER_MINUTE}px)`,
+                    }}
+                  >
+                    {positioned.map((event) => {
+                      const series = event.item.series_id ? seriesById.get(event.item.series_id) : undefined;
+                      const leftPct = (event.lane / event.lanes) * 100;
+                      const widthPct = 100 / event.lanes;
+                      const eventStyle: CSSProperties = {
+                        top: event.top + 2,
+                        height: event.height - 4,
+                        left: `calc(${leftPct}% + 3px)`,
+                        width: `calc(${widthPct}% - 6px)`,
+                      };
+                      return (
+                        <article
+                          key={event.item.id}
+                          className={`group absolute z-10 overflow-hidden rounded-lg border-l-[3px] p-1.5 shadow-sm transition-shadow hover:z-20 hover:shadow-md ${SOURCE_STYLES[event.item.source_kind] || 'border-slate-400 bg-slate-50'} ${event.item.status === 'completed' ? 'opacity-50' : ''} ${dashboard?.health.conflict_item_ids?.includes(event.item.id) ? 'ring-2 ring-red-300' : ''}`}
+                          style={eventStyle}
+                          title={`${event.item.title} · ${formatTime(event.item.start_at)} · ${recurrenceLabel(series?.recurrence)}`}
+                        >
+                          <button onClick={() => beginItemEdit(event.item)} className="block w-full cursor-pointer text-left">
+                            {event.height >= 78 && <p className="truncate text-lg font-semibold text-[var(--nash-text-muted)]">{formatTime(event.item.start_at)} · {recurrenceLabel(series?.recurrence)}</p>}
+                            <p className={`truncate text-lg font-semibold leading-tight ${event.item.status === 'completed' ? 'line-through' : ''}`}>{event.item.title}</p>
+                            {event.height >= 110 && <p className="mt-1 truncate text-lg text-[var(--nash-text-muted)]">{durationLabel(event.item)} · {SOURCE_LABELS[event.item.source_kind] || event.item.source_kind}</p>}
+                          </button>
+                          <button
+                            onClick={() => void completeItem(event.item)}
+                            className="absolute right-1 top-1 hidden h-8 w-8 cursor-pointer place-items-center rounded-full bg-white/80 text-lg group-hover:grid group-focus-within:grid focus:grid"
+                            aria-label={event.item.status === 'completed' ? 'Marcar pendiente' : 'Marcar completada'}
+                          >
+                            {event.item.status === 'completed' ? '↺' : '✓'}
+                          </button>
+                        </article>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {!!dashboard?.unscheduled.length && (
+          <section className="rounded-2xl border border-dashed border-[var(--nash-border)] bg-white/60 p-5">
+            <h3 className="font-semibold text-[var(--nash-prussian)]">Sin hora todavia</h3>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {dashboard.unscheduled.map((item) => (
+                <button key={item.id} onClick={() => beginItemEdit(item)} className="cursor-pointer rounded-full border border-[var(--nash-border)] bg-white px-3 py-2 text-lg">
+                  {item.title} · Una vez
+                </button>
               ))}
-              {!dashboard?.suggestions.length && <p className="py-8 text-center text-sm text-[var(--nash-text-muted)]">No hay decisiones pendientes.</p>}
             </div>
           </section>
+        )}
+      </section>
 
-          <section className="rounded-2xl border border-[var(--nash-border)] bg-white p-5">
-            <button onClick={() => setShowSettings((value) => !value)} className="flex w-full items-center justify-between font-semibold text-[var(--nash-prussian)] cursor-pointer">
-              Limites realistas
-              <span>{showSettings ? '−' : '+'}</span>
-            </button>
-            {showSettings && dashboard && (
-              <div className="mt-4 space-y-3">
-                <label className="block text-xs text-[var(--nash-text-muted)]">Mi dia puede empezar
-                  <input type="time" value={dashboard.preferences.day_start_time} onChange={(event) => setDashboard({ ...dashboard, preferences: { ...dashboard.preferences, day_start_time: event.target.value } })} className="mt-1 w-full rounded-xl border border-[var(--nash-border)] px-3 py-2 text-sm" />
+      {activePanel && (
+        <div className="nash-agenda-overlay" onMouseDown={() => setActivePanel(null)}>
+          <section className="nash-agenda-dialog" onMouseDown={(event) => event.stopPropagation()}>
+            <header className="flex items-start justify-between gap-4 border-b border-[var(--nash-border)] p-5 md:p-6">
+              <div>
+                <p className="nash-kicker">{activePanel === 'decisions' ? 'Antes de ocupar tu tiempo' : 'Capacidad real'}</p>
+                <h2 className="mt-2 text-2xl font-medium tracking-[-0.05em]">
+                  {activePanel === 'decisions' ? `${dashboard?.suggestions.length || 0} decisiones` : 'Limites de tu dia'}
+                </h2>
+              </div>
+              <button onClick={() => setActivePanel(null)} className="grid h-9 w-9 cursor-pointer place-items-center rounded-full bg-[var(--nash-surface-2)] text-xl" aria-label="Cerrar">x</button>
+            </header>
+
+            {activePanel === 'decisions' && (
+              <div className="max-h-[72vh] overflow-y-auto p-5 md:p-6">
+                <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
+                  <p className="max-w-md text-lg leading-relaxed text-[var(--nash-text-muted)]">Nada entra desde el diario u otro motor sin que lo apruebes. Elige su periodicidad antes de darle tiempo real.</p>
+                  <button onClick={() => void syncEngines()} disabled={busy} className="cursor-pointer rounded-full bg-[var(--nash-lime-soft)] px-3 py-2 text-lg disabled:opacity-40">Revisar motores</button>
+                </div>
+                <div className="space-y-3">
+                  {dashboard?.suggestions.map((suggestion) => (
+                    <article key={suggestion.id} className="rounded-2xl border border-[var(--nash-border)] bg-[var(--nash-bg)] p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="rounded-full bg-white px-2.5 py-1 text-lg font-semibold text-[var(--nash-wine)]">{SOURCE_LABELS[suggestion.source_kind] || suggestion.source_kind}</span>
+                        <span className="text-lg text-[var(--nash-text-muted)]">{formatTime(suggestion.proposed_start_at)}</span>
+                      </div>
+                      {editingSuggestion === suggestion.id ? (
+                        <div className="mt-3 space-y-3">
+                          <input value={suggestionDraft.title} onChange={(event) => setSuggestionDraft((draft) => ({ ...draft, title: event.target.value }))} className="w-full rounded-xl border border-[var(--nash-border)] bg-white px-3 py-2 text-lg" />
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <input type="date" value={suggestionDraft.date} onChange={(event) => setSuggestionDraft((draft) => ({ ...draft, date: event.target.value }))} className="rounded-xl border border-[var(--nash-border)] bg-white px-3 py-2 text-lg" />
+                            <input type="time" value={suggestionDraft.time} onChange={(event) => setSuggestionDraft((draft) => ({ ...draft, time: event.target.value }))} className="rounded-xl border border-[var(--nash-border)] bg-white px-3 py-2 text-lg" />
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <input type="number" min="5" step="5" value={suggestionDraft.duration} onChange={(event) => setSuggestionDraft((draft) => ({ ...draft, duration: event.target.value }))} className="w-full rounded-xl border border-[var(--nash-border)] bg-white px-3 py-2 text-lg" placeholder="Minutos" />
+                            <select value={suggestionDraft.cadence} onChange={(event) => setSuggestionDraft((draft) => ({ ...draft, cadence: event.target.value as CadenceKey }))} className="rounded-xl border border-[var(--nash-border)] bg-white px-3 py-2 text-lg">
+                              {RECURRENCE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                            </select>
+                          </div>
+                          <div className="flex gap-2 pt-1">
+                            <button onClick={() => void approveSuggestion(suggestion, true)} className="flex-1 cursor-pointer rounded-xl bg-[var(--nash-teal)] px-3 py-2 text-lg font-semibold text-white">Guardar y aprobar</button>
+                            <button onClick={() => setEditingSuggestion(null)} className="cursor-pointer px-2 text-lg text-[var(--nash-text-muted)]">Cerrar</button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <h3 className="mt-3 font-semibold leading-snug">{suggestion.title}</h3>
+                          {suggestion.description && <p className="mt-1 line-clamp-3 text-lg text-[var(--nash-text-muted)]">{suggestion.description}</p>}
+                          <div className="mt-3 flex flex-wrap items-center gap-2">
+                            <span className="text-lg text-[var(--nash-text-muted)]">{suggestion.duration_min || 30}m</span>
+                            <select
+                              value={approvalCadence[suggestion.id] || recurrenceToCadence(suggestion.recurrence)}
+                              onChange={(event) => setApprovalCadence((current) => ({ ...current, [suggestion.id]: event.target.value as CadenceKey }))}
+                              className="rounded-full border border-[var(--nash-border)] bg-white px-3 py-1.5 text-lg"
+                              aria-label={`Periodicidad de ${suggestion.title}`}
+                            >
+                              {RECURRENCE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                            </select>
+                          </div>
+                          {suggestion.rationale && <p className="mt-2 text-lg italic text-[var(--nash-text-muted)]">{suggestion.rationale}</p>}
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            <button onClick={() => void approveSuggestion(suggestion)} disabled={busy} className="cursor-pointer rounded-xl bg-[var(--nash-success)] px-2 py-2 text-lg font-semibold text-white">Aprobar</button>
+                            <button onClick={() => beginSuggestionEdit(suggestion)} className="cursor-pointer rounded-xl border border-[var(--nash-border)] bg-white px-2 py-2 text-lg font-semibold">Editar</button>
+                            <button onClick={() => void dismissSuggestion(suggestion)} disabled={busy} className="cursor-pointer rounded-xl px-2 py-2 text-lg text-[var(--nash-error)]">Eliminar</button>
+                          </div>
+                        </>
+                      )}
+                    </article>
+                  ))}
+                  {!dashboard?.suggestions.length && <p className="py-10 text-center text-lg text-[var(--nash-text-muted)]">No hay decisiones pendientes.</p>}
+                </div>
+              </div>
+            )}
+
+            {activePanel === 'settings' && dashboard && (
+              <div className="space-y-4 p-5 md:p-6">
+                <p className="text-lg leading-relaxed text-[var(--nash-text-muted)]">La cuadricula semanal usa estas horas como sus limites visibles. El maximo evita que Nash llene un dia solo porque encuentra espacios.</p>
+                <label className="block text-lg text-[var(--nash-text-muted)]">Inicio del dia
+                  <input type="time" value={dashboard.preferences.day_start_time} onChange={(event) => setDashboard({ ...dashboard, preferences: { ...dashboard.preferences, day_start_time: event.target.value } })} className="mt-1 w-full rounded-xl border border-[var(--nash-border)] px-3 py-3 text-lg" />
                 </label>
-                <label className="block text-xs text-[var(--nash-text-muted)]">Mi dia debe terminar
-                  <input type="time" value={dashboard.preferences.day_end_time} onChange={(event) => setDashboard({ ...dashboard, preferences: { ...dashboard.preferences, day_end_time: event.target.value } })} className="mt-1 w-full rounded-xl border border-[var(--nash-border)] px-3 py-2 text-sm" />
+                <label className="block text-lg text-[var(--nash-text-muted)]">Fin del dia
+                  <input type="time" value={dashboard.preferences.day_end_time} onChange={(event) => setDashboard({ ...dashboard, preferences: { ...dashboard.preferences, day_end_time: event.target.value } })} className="mt-1 w-full rounded-xl border border-[var(--nash-border)] px-3 py-3 text-lg" />
                 </label>
-                <label className="block text-xs text-[var(--nash-text-muted)]">Maximo planificado por dia (min)
-                  <input type="number" min="60" max="900" step="30" value={dashboard.preferences.max_scheduled_min_per_day} onChange={(event) => setDashboard({ ...dashboard, preferences: { ...dashboard.preferences, max_scheduled_min_per_day: Number(event.target.value) } })} className="mt-1 w-full rounded-xl border border-[var(--nash-border)] px-3 py-2 text-sm" />
+                <label className="block text-lg text-[var(--nash-text-muted)]">Maximo planificado por dia (min)
+                  <input type="number" min="60" max="900" step="30" value={dashboard.preferences.max_scheduled_min_per_day} onChange={(event) => setDashboard({ ...dashboard, preferences: { ...dashboard.preferences, max_scheduled_min_per_day: Number(event.target.value) } })} className="mt-1 w-full rounded-xl border border-[var(--nash-border)] px-3 py-3 text-lg" />
                 </label>
-                <button onClick={async () => { await updateSchedulePreferences(dashboard.preferences); setResultMessage('Limites actualizados.'); await loadDashboard(); }} className="w-full rounded-xl bg-[var(--nash-prussian)] px-4 py-2 text-sm font-semibold text-white cursor-pointer">Guardar limites</button>
+                <button onClick={() => void savePreferences()} disabled={busy} className="w-full cursor-pointer rounded-xl bg-[var(--nash-prussian)] px-4 py-3 text-lg font-semibold text-white disabled:opacity-50">Guardar limites</button>
               </div>
             )}
           </section>
-        </aside>
-      </section>
+        </div>
+      )}
+
+      {selectedItem && (
+        <div className="nash-agenda-overlay" onMouseDown={() => setEditingItem(null)}>
+          <section className="nash-agenda-dialog max-w-md" onMouseDown={(event) => event.stopPropagation()}>
+            <header className="flex items-start justify-between gap-4 border-b border-[var(--nash-border)] p-5">
+              <div>
+                <p className="nash-kicker">Editar actividad</p>
+                <h2 className="mt-2 text-xl font-medium">{selectedItem.title}</h2>
+              </div>
+              <button onClick={() => setEditingItem(null)} className="grid h-9 w-9 cursor-pointer place-items-center rounded-full bg-[var(--nash-surface-2)]">x</button>
+            </header>
+            <div className="space-y-4 p-5">
+              <div className="flex flex-wrap gap-2 text-lg text-[var(--nash-text-muted)]">
+                <span className="rounded-full bg-[var(--nash-surface-2)] px-3 py-1">{SOURCE_LABELS[selectedItem.source_kind] || selectedItem.source_kind}</span>
+                <span className="rounded-full bg-[var(--nash-lilac-soft)] px-3 py-1">{recurrenceLabel(selectedItem.series_id ? seriesById.get(selectedItem.series_id)?.recurrence : null)}</span>
+                <span className="rounded-full bg-[var(--nash-surface-2)] px-3 py-1">{selectedItem.flexibility === 'fixed' ? 'Fija' : 'Movible'}</span>
+              </div>
+              <label className="block text-lg text-[var(--nash-text-muted)]">Fecha y hora
+                <input type="datetime-local" value={itemStart} onChange={(event) => setItemStart(event.target.value)} className="mt-1 w-full rounded-xl border border-[var(--nash-border)] px-3 py-3 text-lg" />
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button onClick={() => void completeItem(selectedItem)} className="cursor-pointer rounded-xl border border-[var(--nash-border)] px-3 py-3 text-lg">{selectedItem.status === 'completed' ? 'Marcar pendiente' : 'Completar'}</button>
+                <button onClick={() => void saveItemStart(selectedItem)} className="cursor-pointer rounded-xl bg-[var(--nash-lime)] px-3 py-3 text-lg font-semibold">Guardar hora</button>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

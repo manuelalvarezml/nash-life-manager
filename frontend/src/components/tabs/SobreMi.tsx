@@ -152,13 +152,13 @@ function SectionCard({
   const completenessPercent = Math.round(completeness * 100);
 
   return (
-    <div className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded-lg overflow-hidden">
+    <div className="nash-profile-card">
       <button
         onClick={onToggle}
-        className="w-full px-4 py-3 flex items-center justify-between hover:bg-[var(--nash-surface-2)] transition-colors cursor-pointer"
+        className="nash-profile-card-header"
       >
         <div className="flex items-center gap-3">
-          <span className="text-sm font-medium text-[var(--nash-text)]">
+          <span>
             {SECTION_LABELS[section] || section}
           </span>
         </div>
@@ -169,7 +169,7 @@ function SectionCard({
               style={{ width: `${completenessPercent}%` }}
             />
           </div>
-          <span className="text-xs text-[var(--nash-text-muted)] w-10 text-right">
+          <span className="text-lg text-[var(--nash-text-muted)] min-w-16 text-right">
             {completenessPercent}%
           </span>
           <span className="text-[var(--nash-text-muted)]">
@@ -179,7 +179,7 @@ function SectionCard({
       </button>
 
       {isExpanded && (
-        <div className="px-4 py-4 border-t border-[var(--nash-border)] space-y-4">
+        <div className="nash-profile-fields">
           {fields.map((field) => {
             const label = FIELD_LABELS[field] || field;
             const fieldType = FIELD_TYPES[field] || 'text';
@@ -193,7 +193,7 @@ function SectionCard({
 
             return (
               <div key={field} className="space-y-1">
-                <label className="text-xs text-[var(--nash-text-muted)] block">
+                <label className="text-lg text-[var(--nash-text-muted)] block">
                   {label}
                 </label>
 
@@ -204,7 +204,7 @@ function SectionCard({
                       const v = e.target.value;
                       onFieldChange(field, v === 'si' ? 1 : v === 'no' ? 0 : null);
                     }}
-                    className="w-full bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded px-3 py-2 text-sm text-[var(--nash-text)]"
+                    className="w-full bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded px-3 py-2 text-lg text-[var(--nash-text)]"
                   >
                     <option value="">-</option>
                     <option value="si">Si</option>
@@ -214,7 +214,7 @@ function SectionCard({
                   <select
                     value={(value as string) || ''}
                     onChange={(e) => onFieldChange(field, e.target.value || null)}
-                    className="w-full bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded px-3 py-2 text-sm text-[var(--nash-text)]"
+                    className="w-full bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded px-3 py-2 text-lg text-[var(--nash-text)]"
                   >
                     <option value="">-</option>
                     {options.map((opt) => (
@@ -228,7 +228,7 @@ function SectionCard({
                     value={(value as string) || ''}
                     onChange={(e) => onFieldChange(field, e.target.value || null)}
                     rows={3}
-                    className="w-full bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded px-3 py-2 text-sm text-[var(--nash-text)] resize-none"
+                    className="w-full bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded px-3 py-2 text-lg text-[var(--nash-text)] resize-none"
                     placeholder={`Escribe tu ${label.toLowerCase()}...`}
                   />
                 ) : fieldType === 'number' ? (
@@ -239,14 +239,14 @@ function SectionCard({
                       const v = e.target.value;
                       onFieldChange(field, v ? Number(v) : null);
                     }}
-                    className="w-full bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded px-3 py-2 text-sm text-[var(--nash-text)]"
+                    className="w-full bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded px-3 py-2 text-lg text-[var(--nash-text)]"
                   />
                 ) : (
                   <input
                     type="text"
                     value={(value as string) || ''}
                     onChange={(e) => onFieldChange(field, e.target.value || null)}
-                    className="w-full bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded px-3 py-2 text-sm text-[var(--nash-text)]"
+                    className="w-full bg-[var(--nash-bg)] border border-[var(--nash-border)] rounded px-3 py-2 text-lg text-[var(--nash-text)]"
                     placeholder={field === 'birth_date' ? 'YYYY-MM-DD' : ''}
                   />
                 )}
@@ -277,6 +277,7 @@ export function SobreMi() {
       const res = await fetch('/api/profile/self/sections');
       const sectionsData = await res.json();
       setSections(sectionsData.sections || {});
+      setExpandedSection((current) => current || Object.keys(sectionsData.sections || {})[0] || null);
     } catch (e) {
       console.error('Error loading profile:', e);
     }
@@ -312,70 +313,57 @@ export function SobreMi() {
   const hasPendingChanges = Object.keys(pendingChanges).length > 0;
 
   return (
-    <div className="max-w-3xl mx-auto px-4 py-6 space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+    <div className="nash-quiet-page nash-profile-page">
+      <header className="nash-quiet-hero nash-quiet-hero--profile">
         <div>
-          <h2 className="text-lg font-semibold">Sobre Mi</h2>
-          <p className="text-sm text-[var(--nash-text-muted)] mt-1">
-            Datos biograficos que Nash usa como contexto para darte mejor consejo.
-          </p>
+
+          <h1>Sobre mí</h1>
         </div>
-        <div className="flex items-center gap-3">
-          <div className="text-right">
-            <p className="text-2xl font-bold text-[var(--nash-accent)]">
+        <div className="nash-quiet-hero-side">
+            <strong>
               {Math.round(overallCompleteness * 100)}%
-            </p>
-            <p className="text-xs text-[var(--nash-text-muted)]">completo</p>
-          </div>
+            </strong>
+            <span>completo</span>
+        </div>
+        <div className="nash-quiet-actions">
           {hasPendingChanges && (
             <button
               onClick={saveChanges}
               disabled={saving}
-              className="px-4 py-2 bg-[var(--nash-accent)] text-white rounded-lg text-sm font-medium hover:bg-[var(--nash-accent)]/90 disabled:opacity-50 cursor-pointer"
+              className="nash-pill-action is-primary"
             >
               {saving ? 'Guardando...' : 'Guardar'}
             </button>
           )}
         </div>
-      </div>
+      </header>
 
-      {/* Progress bar */}
-      <div className="h-2 bg-[var(--nash-surface-2)] rounded-full overflow-hidden">
+      <div className="nash-profile-progress">
         <div
           className="h-full bg-[var(--nash-accent)] transition-all duration-500"
           style={{ width: `${overallCompleteness * 100}%` }}
         />
       </div>
 
-      {/* Info box */}
-      <div className="bg-[var(--nash-surface-2)] border border-[var(--nash-border)] rounded-xl p-4 text-sm text-[var(--nash-text-muted)]">
-        <p className="text-[var(--nash-text)] font-medium text-xs uppercase tracking-wide mb-2">
-          Por que llenar esto?
-        </p>
-        <p className="leading-relaxed">
-          Esta informacion le da a Nash contexto estable sobre ti — cosas que no cambian frecuentemente.
-          Mientras mas llenes, mejor puede personalizar sus preguntas y consejos. Todo se guarda localmente.
-        </p>
-      </div>
+      {loading && <p className="text-lg text-[var(--nash-text-muted)]">Cargando...</p>}
 
-      {loading && <p className="text-sm text-[var(--nash-text-muted)]">Cargando...</p>}
-
-      {/* Section cards */}
       {!loading && profile && (
-        <div className="space-y-3">
-          {Object.keys(sections).map((section) => (
+        <div className="nash-profile-workspace">
+          <label className="workspace-selector">Perfil<select value={expandedSection || ''} onChange={e => setExpandedSection(e.target.value)}>{Object.keys(sections).map(section => <option key={section} value={section}>{SECTION_LABELS[section] || section}</option>)}</select></label>
+          <main className="nash-profile-focus">
+          {expandedSection && sections[expandedSection] && (
             <SectionCard
-              key={section}
-              section={section}
-              completeness={sectionCompleteness[section] ?? 0}
-              isExpanded={expandedSection === section}
-              onToggle={() => setExpandedSection(expandedSection === section ? null : section)}
+              key={expandedSection}
+              section={expandedSection}
+              completeness={sectionCompleteness[expandedSection] ?? 0}
+              isExpanded
+              onToggle={() => undefined}
               profile={profile}
               onFieldChange={handleFieldChange}
-              fields={sections[section] || []}
+              fields={sections[expandedSection] || []}
             />
-          ))}
+          )}
+          </main>
         </div>
       )}
     </div>

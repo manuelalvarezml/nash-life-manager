@@ -9,31 +9,37 @@ export function StreamResponse({ transcript, response, toolCalls, isProcessing }
   if (!transcript && !response && !isProcessing) return null;
 
   return (
-    <div className="w-full max-w-xl space-y-5">
+    <div className="nash-response-stack">
       {transcript && (
-        <div className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded-xl p-5">
-          <p className="text-sm text-[var(--nash-text-muted)] mb-2 uppercase tracking-wide font-medium">Tu mensaje</p>
-          <p className="text-base text-[var(--nash-text)] leading-relaxed">{transcript}</p>
+        <div className="nash-message-card is-personal">
+          <span className="nash-message-label">Tú / ahora</span>
+          <p>{transcript}</p>
         </div>
       )}
 
-      {response && (
-        <div className="bg-[var(--nash-prussian-soft)] border border-[var(--nash-prussian)]/30 rounded-xl p-5">
-          <p className="text-sm text-[var(--nash-prussian)] mb-2 uppercase tracking-wide font-medium">Nash</p>
-          <p className="text-base text-[var(--nash-text)] leading-relaxed whitespace-pre-wrap">{response}</p>
+      {(response || isProcessing) && (
+        <div className={`nash-message-card is-nash ${isProcessing && !response ? 'is-thinking' : ''}`}>
+          <span className="nash-message-label">Nash / contigo</span>
+          {response ? (
+            <p className="whitespace-pre-wrap">{response}</p>
+          ) : (
+            <div className="nash-thinking-dots" aria-label="Nash está pensando">
+              <span /><span /><span />
+            </div>
+          )}
         </div>
       )}
 
       {toolCalls.length > 0 && (
-        <div className="bg-[var(--nash-surface-2)] border border-[var(--nash-border)] rounded-xl p-4">
-          <p className="text-sm text-[var(--nash-text-muted)] mb-3 uppercase tracking-wide font-medium">Acciones realizadas</p>
-          <div className="space-y-2">
+        <div className="nash-actions-note">
+          <span className="nash-message-label">Conecté esto con</span>
+          <div>
             {toolCalls.map((tc, i) => (
-              <div key={i} className="text-sm font-mono text-[var(--nash-text-muted)]">
-                <span className="text-[var(--nash-teal)]">-</span>{' '}
+              <p key={i}>
+                <span>↳</span>{' '}
                 {tc.name}
-                {tc.result && <span className="text-[var(--nash-text-muted)]"> - {tc.result}</span>}
-              </div>
+                {tc.result && <small> / {tc.result}</small>}
+              </p>
             ))}
           </div>
         </div>

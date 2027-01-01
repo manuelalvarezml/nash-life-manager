@@ -30,7 +30,7 @@ interface DebugData {
 }
 
 const FEATURE_LABELS: Record<string, string> = {
-  audio_transcription: 'Transcripción de audio (MLX-Whisper)',
+  audio_transcription: 'Transcripción de audio (OpenAI)',
   diary_entries: 'Entradas de diario',
   profile_facts: 'Hechos del perfil',
   memories: 'Memorias',
@@ -54,10 +54,10 @@ const CONFIDENCE_STYLES: Record<string, { icon: string; color: string }> = {
 };
 
 const FACT_TYPE_STYLES: Record<string, string> = {
-  declared: 'bg-blue-500/20 text-blue-400',
-  behavioral: 'bg-green-500/20 text-green-400',
-  inferred: 'bg-purple-500/20 text-purple-400',
-  contradicted: 'bg-red-500/20 text-red-400',
+  declared: 'bg-[var(--nash-prussian-soft)] text-[var(--nash-prussian)]',
+  behavioral: 'bg-[var(--nash-lime-soft)] text-[var(--nash-success)]',
+  inferred: 'bg-[var(--nash-lilac-soft)] text-[var(--nash-wine)]',
+  contradicted: 'bg-[var(--nash-error-soft)] text-[var(--nash-error)]',
 };
 
 function formatRelativeTime(dateStr: string): string {
@@ -77,6 +77,7 @@ function formatRelativeTime(dateStr: string): string {
 export function Dev() {
   const [debug, setDebug] = useState<DebugData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [view, setView] = useState<'status' | 'data'>('status');
 
   const refresh = async () => {
     setLoading(true);
@@ -102,18 +103,21 @@ export function Dev() {
     : 0;
 
   return (
-    <div className="max-w-3xl mx-auto px-4 py-6 space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="w-3 h-3 rounded-full bg-[var(--nash-success)] animate-pulse" />
-          <h2 className="text-xl font-semibold">Panel de Desarrollo</h2>
+    <div className="nash-quiet-page nash-dev-page">
+      <header className="nash-quiet-hero nash-quiet-hero--dev">
+        <div>
+
+          <h1>Diagnóstico</h1>
         </div>
+        <div className="nash-quiet-hero-side">
+          <strong>{implementedCount}/{totalFeatures}</strong>
+          <span>módulos activos</span>
+        </div>
+        <div className="nash-quiet-actions">
         <button
           onClick={refresh}
           disabled={loading}
-          className="text-sm text-[var(--nash-accent)] hover:text-[var(--nash-accent)]/80
-                     disabled:opacity-50 transition-colors flex items-center gap-1"
+          className="nash-pill-action is-primary"
         >
           {loading ? (
             <span className="inline-block w-3 h-3 border border-current border-t-transparent rounded-full animate-spin" />
@@ -122,11 +126,16 @@ export function Dev() {
           )}
           <span>Actualizar</span>
         </button>
-      </div>
+        </div>
+      </header>
 
-      {/* Stats Grid */}
-      {debug && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <nav className="nash-view-switcher" aria-label="Vistas de desarrollo">
+        <button onClick={() => setView('status')} className={view === 'status' ? 'is-active' : ''}>Estado<span>{implementedCount}</span></button>
+        <button onClick={() => setView('data')} className={view === 'data' ? 'is-active' : ''}>Datos<span>{debug?.recent_facts.length || 0}</span></button>
+      </nav>
+
+      {debug && view === 'data' && (
+        <div className="nash-dev-stat-grid">
           <StatCard label="Entradas" value={debug.counts.entries} />
           <StatCard label="Memorias" value={debug.counts.memories} />
           <StatCard label="Hechos" value={debug.counts.facts} />
@@ -134,12 +143,11 @@ export function Dev() {
         </div>
       )}
 
-      {/* Implementation Status */}
-      {debug?.implementation_status && (
-        <div className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded-lg p-4">
+      {debug?.implementation_status && view === 'status' && (
+        <div className="nash-dev-status">
           <div className="flex items-center justify-between mb-4">
-            <h3 className="text-sm font-medium">Estado de Implementación</h3>
-            <span className="text-xs text-[var(--nash-text-muted)]">
+            <h3 className="text-lg font-medium">Estado de Implementación</h3>
+            <span className="text-lg text-[var(--nash-text-muted)]">
               {implementedCount}/{totalFeatures} completado
             </span>
           </div>
@@ -147,7 +155,7 @@ export function Dev() {
             {Object.entries(debug.implementation_status).map(([feature, done]) => (
               <div
                 key={feature}
-                className={`flex items-center gap-2 text-sm py-1 ${
+                className={`flex items-center gap-2 text-lg py-1 ${
                   done ? 'text-[var(--nash-text)]' : 'text-[var(--nash-text-muted)]'
                 }`}
               >
@@ -168,11 +176,10 @@ export function Dev() {
         </div>
       )}
 
-      {/* System Info */}
-      <div className="grid grid-cols-2 gap-3">
+      {view === 'status' && <div className="nash-dev-system-grid">
         <div className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded-lg p-3">
-          <p className="text-xs text-[var(--nash-text-muted)] mb-1">Última síntesis</p>
-          <p className="text-sm">
+          <p className="text-lg text-[var(--nash-text-muted)] mb-1">Última síntesis</p>
+          <p className="text-lg">
             {debug?.last_synthesis_at ? (
               <>
                 <span className="text-[var(--nash-success)]">●</span>{' '}
@@ -184,31 +191,31 @@ export function Dev() {
           </p>
         </div>
         <div className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded-lg p-3">
-          <p className="text-xs text-[var(--nash-text-muted)] mb-1">Modelo LLM</p>
-          <p className="text-sm">
-            <span className="text-[var(--nash-accent)]">drivedenpadev/deepseek-v3.2</span>
+          <p className="text-lg text-[var(--nash-text-muted)] mb-1">Modelo LLM</p>
+          <p className="text-lg">
+            <span className="text-[var(--nash-accent)]">OpenAI API</span>
           </p>
         </div>
-      </div>
+      </div>}
 
       {/* Recent Facts (Color-coded) */}
-      {debug && debug.recent_facts.length > 0 && (
-        <div className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded-lg p-4">
-          <h3 className="text-sm font-medium mb-3">Hechos Recientes</h3>
+      {debug && view === 'data' && debug.recent_facts.length > 0 && (
+        <div className="nash-dev-facts">
+          <h3 className="text-lg font-medium mb-3">Hechos Recientes</h3>
           <div className="space-y-2">
             {debug.recent_facts.map((fact) => {
               const conf = CONFIDENCE_STYLES[fact.confidence] || CONFIDENCE_STYLES.emerging;
-              const typeStyle = FACT_TYPE_STYLES[fact.fact_type] || 'bg-gray-500/20 text-gray-400';
+              const typeStyle = FACT_TYPE_STYLES[fact.fact_type] || 'bg-[var(--nash-surface-2)] text-[var(--nash-text-muted)]';
               return (
-                <div key={fact.id} className="flex items-start gap-2 text-sm">
+                <div key={fact.id} className="flex items-start gap-2 text-lg">
                   <span className={`${conf.color} text-lg leading-none mt-0.5`}>{conf.icon}</span>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap mb-0.5">
-                      <span className="text-xs text-[var(--nash-accent)]">[{fact.domain}]</span>
-                      <span className={`text-xs px-1.5 py-0.5 rounded ${typeStyle}`}>
+                      <span className="text-lg text-[var(--nash-accent)]">[{fact.domain}]</span>
+                      <span className={`text-lg px-1.5 py-0.5 rounded ${typeStyle}`}>
                         {fact.fact_type}
                       </span>
-                      <span className="text-xs text-[var(--nash-text-muted)]">
+                      <span className="text-lg text-[var(--nash-text-muted)]">
                         {formatRelativeTime(fact.created_at)}
                       </span>
                     </div>
@@ -221,19 +228,15 @@ export function Dev() {
         </div>
       )}
 
-      {/* Footer */}
-      <div className="text-center text-xs text-[var(--nash-text-muted)] pt-4 border-t border-[var(--nash-border)]">
-        Nash Life Manager v0.2 — Phase 2 Active
-      </div>
     </div>
   );
 }
 
 function StatCard({ label, value }: { label: string; value: number }) {
   return (
-    <div className="bg-[var(--nash-surface)] border border-[var(--nash-border)] rounded-lg p-3 text-center hover:border-[var(--nash-accent)]/30 transition-colors">
+    <div className="nash-dev-stat">
       <p className="text-2xl text-[var(--nash-accent)] font-bold">{value}</p>
-      <p className="text-xs text-[var(--nash-text-muted)] mt-1">{label}</p>
+      <p className="text-lg text-[var(--nash-text-muted)] mt-1">{label}</p>
     </div>
   );
 }
