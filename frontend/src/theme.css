@@ -178,8 +178,7 @@ body { background: var(--nash-bg); letter-spacing: -.028em; }
 .cloud-shell .nash-activity-grid [style*="background-color"] * { color: inherit; }
 .cloud-shell .nash-goals-toolbar { flex-wrap: wrap; }
 .cloud-shell main :where(button, label, select, textarea, input, article, details) { min-width: 0; }
-.cloud-shell :is(.diary-composer,.voice-dock-transcript,.dock-drafts,.capture-status) { background: var(--nash-surface); color: var(--nash-text); }
-.cloud-shell .diary-composer button:last-child { color: #262624; }
+.cloud-shell :is(.voice-dock-transcript,.dock-drafts,.capture-status) { background: var(--nash-surface); color: var(--nash-text); }
 @media (max-width: 1050px) {
   .workspace-bar { display: none; }
   .cloud-shell .cloud-header { gap: 6px; margin-bottom: 24px; }
@@ -195,15 +194,15 @@ body { background: var(--nash-bg); letter-spacing: -.028em; }
   .cloud-shell .voice-dock-label { width: 100%; max-width: none; justify-content: center; }
   .voice-dock-controls { padding: 6px; }
   .diary-bar > span span { display: none; }
-  .diary-bar > span, .diary-bar button[aria-haspopup] { padding-inline: 10px; }
+  .diary-bar > span, .diary-bar .write-toggle { padding-inline: 10px; }
   .diary-stage { padding-bottom: 8px; }
   .cloud-shell .theme-switch, .cloud-login .theme-switch { max-width: 78px; }
   .cloud-shell:not(.at-home) main { padding-inline: 16px; }
 }
 @media (max-width: 380px) {
   .diary-bar > span { padding-inline: 2px; background: none; }
-  .diary-bar button[aria-haspopup] span { display: none; }
-  .diary-bar button[aria-haspopup] { padding-inline: 7px; }
+  .diary-bar .write-toggle span { display: none; }
+  .diary-bar .write-toggle { padding-inline: 7px; }
   .cloud-shell button.theme-switch { width: 70px; }
   .cloud-header button:last-child { padding-inline: 7px; }
   .voice-dock .voice-transcript-button { padding-inline: 8px; }

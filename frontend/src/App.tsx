@@ -42,6 +42,7 @@ function Workspace({ owner, logout }: { owner: string; logout: () => Promise<voi
   const [page, setPage] = useState('Inicio'); const [menu, setMenu] = useState(false); const [debug, setDebug] = useState(false);
   const [threadId] = useState(() => { const key = `nash-thread:${owner}`; const value = localStorage.getItem(key) || crypto.randomUUID(); localStorage.setItem(key, value); return value; });
   const [section, setSection] = useState(0);
+  const [draft, setDraft] = useState('');
   const contexts: Record<string, string[]> = { Inicio: ['general'], Historial: ['diary'], Memoria: ['memories', 'profile', 'profile', 'insights'], Día: ['intents', 'activity', 'agenda'], Salud: ['workout', 'nutrition'], Metas: ['goals'], Dinero: ['finance'], Ajustes: ['general'] };
   const context = contexts[page]?.[section] || contexts[page]?.[0] || 'general';
   const home = page === 'Inicio';
@@ -80,7 +81,7 @@ function Workspace({ owner, logout }: { owner: string; logout: () => Promise<voi
     </nav>
     <main>
       {!home && <div className="workspace-bar"><span>{page} ({String(destinations.findIndex(([name]) => name === page) + 1).padStart(2, '0')})</span><ThemeSwitch /></div>}
-      {page === 'Inicio' && <Home />}
+      {page === 'Inicio' && <Home text={draft} setText={setDraft} />}
       {page === 'Historial' && <Historial />}
       {page === 'Memoria' && <Sections active={section} onChange={setSection} key="memory" items={[[ 'Recuerdos', <Recuerdos /> ],[ 'Lo que sabe', <PerfilConocimiento /> ],[ 'Sobre mí', <SobreMi /> ],[ 'Tendencias', <Tendencias /> ]]} />}
       {page === 'Día' && <Sections active={section} onChange={setSection} key="day" items={[[ 'Pendientes', <Intenciones /> ],[ 'Actividad', <Actividad /> ],[ 'Agenda', <Agenda /> ]]} />}

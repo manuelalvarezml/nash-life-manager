@@ -1,35 +1,76 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { useVoice, useMicrophone } from '../../hooks/voiceContext';
 import { useCapture } from '../../hooks/captureContext';
 import { VoiceGlyph } from '../VoiceDock';
 import garden from '../../assets/nash-thought-garden.webp';
 import { ThemeSwitch } from '../ThemeSwitch';
 
-export function Home() {
+export function Home({ text, setText }: { text: string; setText: (value: string) => void }) {
   const live = useVoice();
   const microphone = useMicrophone();
   const capture = useCapture();
-  const [text, setText] = useState('');
-  const composer = useRef<HTMLDialogElement>(null);
+  const [writing, setWriting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const talking = live.active || live.connecting || microphone === 'talk';
   const noting = microphone === 'note' || capture.busy;
   const date = new Intl.DateTimeFormat('es-PE', {
     weekday: 'long', day: 'numeric', month: 'long',
   }).format(new Date());
 
+  useLayoutEffect(() => {
+    const input = editor.current;
+    if (!input || CSS.supports('field-sizing', 'content')) return;
+    input.style.height = 'auto';
+    input.style.height = input.scrollHeight + 'px';
+  }, [writing, text]);
+
+  useLayoutEffect(() => {
+    const input = editor.current;
+    const form = input?.form;
+    if (!form) return;
+    const viewport = window.visualViewport;
+    function reveal() {
+      if (document.activeElement === input) form?.scrollIntoView({ block: 'nearest' });
+    }
+    const observer = new ResizeObserver(reveal);
+    observer.observe(form);
+    viewport?.addEventListener('resize', reveal);
+    return () => {
+      observer.disconnect();
+      viewport?.removeEventListener('resize', reveal);
+    };
+  }, [writing]);
+
+  function closeEditor() {
+    setWriting(false);
+    trigger.current?.focus({ preventScroll: true });
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!text.trim() || noting || talking) return;
-    await capture.textNote(text.trim());
-    setText('');
-    composer.current?.close();
+    if (!text.trim() || saving || noting || talking) return;
+    setSaving(true);
+    setFailed(false);
+    try {
+      await capture.textNote(text.trim());
+      setText('');
+      closeEditor();
+    } catch {
+      setFailed(true);
+    } finally {
+      setSaving(false);
+    }
   }
 
   return <section className="cloud-home">
     <header className="diary-bar">
       <span>Diario <span>(01)</span></span>
       <ThemeSwitch />
-      <button disabled={noting || talking} onClick={() => composer.current?.showModal()} aria-haspopup="dialog">
+      <button ref={trigger} className="write-toggle" disabled={!writing && (noting || talking)}
+        aria-expanded={writing} aria-controls="diary-note" onClick={() => setWriting(!writing)}>
         Escribir <span aria-hidden="true">+</span>
       </button>
     </header>
@@ -43,14 +84,14 @@ export function Home() {
         <div className="garden-controls">
           <section className="note-panel" aria-label="Anotar" aria-disabled={talking} inert={talking}>
             <button className={capture.isRecording ? 'is-recording' : ''}
-              onClick={() => void capture.toggle()} disabled={talking || capture.busy || (noting && !capture.isRecording)}
+              onClick={() => void capture.toggle()} disabled={saving || talking || capture.busy || (noting && !capture.isRecording)}
               aria-label={capture.isRecording ? 'Terminar y guardar nota' : 'Grabar nota'}>
               <span className="record-symbol" aria-hidden="true" />
               {capture.busy ? 'Guardando' : capture.isRecording ? 'Guardar' : 'Anotar'}
             </button>
           </section>
           <section className="talk-panel" aria-label="Conversar" aria-disabled={noting} inert={noting}>
-            <button disabled={noting} aria-busy={live.connecting} onClick={() => { if (talking) live.stop(); else void live.start(); }}
+            <button disabled={saving || noting} aria-busy={live.connecting} onClick={() => { if (talking) live.stop(); else void live.start(); }}
               aria-label={talking ? 'Terminar conversación desde inicio' : 'Iniciar conversación'}>
               <VoiceGlyph recording={live.active} />
               {live.connecting ? 'Conectando…' : live.active ? 'Terminar' : 'Conversar'}
@@ -59,15 +100,29 @@ export function Home() {
         </div>
       </div>
     </div>
-    <dialog className="diary-composer" ref={composer} aria-label="Escribir nota">
-      <form onSubmit={submit}>
-        <label>Escribir<textarea autoFocus value={text} onChange={event => setText(event.target.value)}
-          aria-label="Nota" disabled={noting || talking} rows={5} /></label>
-        <div>
-          <button type="button" onClick={() => composer.current?.close()}>Cerrar</button>
-          <button disabled={noting || talking || !text.trim()}>{capture.busy ? 'Guardando…' : 'Guardar'}</button>
-        </div>
-      </form>
-    </dialog>
+    {writing && <form id="diary-note" className="diary-composer" aria-label="Escribir nota"
+      onSubmit={submit} aria-busy={saving} onKeyDown={event => {
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === 'Escape') closeEditor();
+        if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+          event.preventDefault();
+          event.currentTarget.requestSubmit();
+        }
+      }}>
+      <button type="button" aria-label="Cerrar editor" onClick={closeEditor}>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+          <path d="M5 5l14 14M19 5 5 19" />
+        </svg>
+      </button>
+      <textarea ref={editor} autoFocus aria-label="Nota" placeholder="Tu nota…" rows={1} value={text}
+        readOnly={saving} onChange={event => setText(event.target.value)} />
+      <button type="submit" aria-label={saving ? 'Guardando' : 'Guardar'} disabled={saving || noting || talking || !text.trim()}>
+        <span>{saving ? 'Guardando…' : 'Guardar'}</span>
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+          <path d="M12 20V4m-7 7 7-7 7 7" />
+        </svg>
+      </button>
+      {failed && <p role="alert">No se pudo guardar. Inténtalo de nuevo.</p>}
+    </form>}
   </section>;
 }
